@@ -313,6 +313,11 @@ Build and export the Skip modules defined in the Package.swift, with libraries e
 
                     let depModuleNames = try fs.getDirectoryContents(skipOutputFolder).sorted()
                     for depModuleName in depModuleNames {
+                        if depModuleName == "SkipUnit" {
+                            // test-only: skipstone wires SkipUnit as testImplementation/androidTestImplementation,
+                            // so no exported module needs it at runtime and its test dependencies are not bundled
+                            continue
+                        }
                         let aarBuildOutputFolder = skipOutputFolder.appending(components: [depModuleName, "build", "outputs", "aar"])
                         if !fs.isDirectory(aarBuildOutputFolder) {
                             // ignore non-module output folders (e.g., "gradle")
