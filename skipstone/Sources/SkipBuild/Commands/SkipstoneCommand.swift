@@ -951,6 +951,12 @@ struct SkipstoneCommand: BuildPluginOptionsCommand, StreamingCommand {
                                 .init("testImplementation(project(\":\(moduleName)\"))"),
                                 .init("androidTestImplementation(project(\":\(moduleName)\"))")
                             ]
+                            if configMap[moduleName]?.skip?.testFixtures == true {
+                                moduleDependencyBlocks += [
+                                    .init("testImplementation(testFixtures(project(\":\(moduleName)\")))"),
+                                    .init("androidTestImplementation(testFixtures(project(\":\(moduleName)\")))")
+                                ]
+                            }
                         } else {
                             moduleDependencyBlocks += [
                                 .init("api(project(\":\(moduleName)\"))"),
@@ -1049,7 +1055,13 @@ struct SkipstoneCommand: BuildPluginOptionsCommand, StreamingCommand {
 
                 if fs.isDirectory(sourcePath) {
                     // make recursive folders for sub-linked resources
-                    let subPaths = try linkSkipFolder(sourcePath, to: outputPath, topLevel: false)
+                    let destination: AbsolutePath
+                    if topLevel, fileName == "testFixtures", baseSkipConfig.skip?.testFixtures == true {
+                        destination = try AbsolutePath(outputFolderPath, validating: "../testFixtures/kotlin")
+                    } else {
+                        destination = outputPath
+                    }
+                    let subPaths = try linkSkipFolder(sourcePath, to: destination, topLevel: false)
                     copiedFiles.formUnion(subPaths)
                 } else {
                     if let outputFilePath = try sourceFileOutputPath(for: sourcePath.basename, in: topLevel ? nil : outputFilePath) {

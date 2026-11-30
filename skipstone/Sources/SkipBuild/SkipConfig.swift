@@ -22,6 +22,8 @@ struct SkipConfig : Codable {
 struct TranspilationConfig : Codable {
     /// The name of the package this module should be set to
     var package: String?
+    /// Publish shared test support from the Skip/testFixtures directory.
+    var testFixtures: Bool?
     /// Skip mode: `native|transpiled`
     var mode: String?
     /// Whether/how to bridge this module
