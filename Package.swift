@@ -46,9 +46,9 @@ if let skipLocal = env["SKIPLOCAL"] ?? (env["PWD"]?.hasSuffix("skipstone") == tr
     package.targets += [.executableTarget(name: "skip", dependencies: [.product(name: "SkipBuild", package: "skipstone")])]
 } else {
     #if os(macOS)
-    package.targets += [.binaryTarget(name: "skip", url: "https://github.com/skiptools/skip/releases/download/1.9.23/skip-macos.zip", checksum: "2a68e9cb6f4491b7f94e6c13b93cbae2736053980f3126e71345c6d8f15f5c9f")]
+    package.targets += [.binaryTarget(name: "skip", url: "https://github.com/skiptools/skip/releases/download/1.9.24/skip-macos.zip", checksum: "a58b3c97e6f952b35ee3316d6f0c9e8d4253e1ad646ca635d3fba7b65b95e83f")]
     #elseif os(Linux)
-    package.targets += [.binaryTarget(name: "skip", url: "https://github.com/skiptools/skip/releases/download/1.9.23/skip-linux.zip", checksum: "1a49e071d052413be0d21e224be4b22d8159b55abdda8fba0372ba4c2ae3245d")]
+    package.targets += [.binaryTarget(name: "skip", url: "https://github.com/skiptools/skip/releases/download/1.9.24/skip-linux.zip", checksum: "e40e1fb3bbfdfa333213ca5327bc10679f7313d0243d66e4373c29063821cda3")]
     #else
     fatalError("The skip plugin is only supported on macOS and Linux hosts; set SKIPLOCAL to build the skip tool from the skipstone/ sources instead")
     #endif
