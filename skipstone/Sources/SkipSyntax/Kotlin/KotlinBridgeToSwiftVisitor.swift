@@ -1729,17 +1729,6 @@ final class KotlinBridgeToSwiftVisitor {
 }
 
 private extension TypeSignature {
-    /// Whether this codebase function signature matches the given declared function type.
-    ///
-    /// Codebase info adds the `@MainActor` flag to the members of main actor-isolated types, but the declared type only has it when the member is explicitly annotated.
-    func isSameFunctionType(as declaredType: TypeSignature) -> Bool {
-        var apiFlags = self.apiFlags
-        apiFlags.options.remove(.mainActor)
-        var declaredAPIFlags = declaredType.apiFlags
-        declaredAPIFlags.options.remove(.mainActor)
-        return withAPIFlags(apiFlags) == declaredType.withAPIFlags(declaredAPIFlags)
-    }
-
     /// A conservative check of the Swift result type, not its Kotlin representation.
     func isKnownSendableForBridge(codebaseInfo: CodebaseInfo.Context) -> Bool {
         switch self {

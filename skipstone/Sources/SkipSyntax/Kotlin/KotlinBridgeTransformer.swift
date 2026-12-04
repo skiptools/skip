@@ -1318,6 +1318,17 @@ extension KotlinSyntaxNode {
 }
 
 extension TypeSignature {
+    /// Whether this function type matches the given one, ignoring `@MainActor`.
+    ///
+    /// Codebase info adds the `@MainActor` flag to the members of main actor-isolated types, but a declared type only has it when the member is explicitly annotated. A requirement and its witness can also differ in isolation.
+    func isSameFunctionType(as declaredType: TypeSignature) -> Bool {
+        var apiFlags = self.apiFlags
+        apiFlags.options.remove(.mainActor)
+        var declaredAPIFlags = declaredType.apiFlags
+        declaredAPIFlags.options.remove(.mainActor)
+        return withAPIFlags(apiFlags) == declaredType.withAPIFlags(declaredAPIFlags)
+    }
+
     func callbackClosureType(apiFlags: APIFlags, kotlin: Bool) -> TypeSignature {
         let isThrows = apiFlags.throwsType != .none
         let throwsParameterType: TypeSignature = kotlin ? .named("Throwable", []).asOptional(true) : .javaObjectPointer.asOptional(true)
