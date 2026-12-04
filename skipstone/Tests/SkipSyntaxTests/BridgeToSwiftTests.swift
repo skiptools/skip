@@ -2350,11 +2350,17 @@ final class BridgeToSwiftTests: XCTestCase {
             open func f() -> Int {
                 return 1
             }
+            nonisolated open func g() -> Int {
+                return 1
+            }
         }
         public final class Sub: Base {
             public override init() {
             }
             public override func f() -> Int {
+                return 2
+            }
+            public override func g() -> Int {
                 return 2
             }
         }
@@ -2364,6 +2370,7 @@ final class BridgeToSwiftTests: XCTestCase {
             constructor() {
             }
             open fun f(): Int = 1
+            open fun g(): Int = 1
 
             override fun Swift_projection(options: Int): () -> Any = Swift_projectionImpl(options)
             private external fun Swift_projectionImpl(options: Int): () -> Any
@@ -2377,6 +2384,7 @@ final class BridgeToSwiftTests: XCTestCase {
             constructor(): super() {
             }
             override fun f(): Int = 2
+            override fun g(): Int = 2
 
             override fun Swift_projection(options: Int): () -> Any = Swift_projectionImpl(options)
             private external fun Swift_projectionImpl(options: Int): () -> Any
@@ -2417,6 +2425,14 @@ final class BridgeToSwiftTests: XCTestCase {
                 }
             }
             nonisolated private static let Java_f_1_methodID = Java_class.getMethodID(name: "f", sig: "()I")!
+
+            nonisolated open func g() -> Int {
+                return jniContext {
+                    let f_return_java: Int32 = try! Java_peer.call(method: Self.Java_g_2_methodID, options: [], args: [])
+                    return Int(f_return_java)
+                }
+            }
+            nonisolated private static let Java_g_2_methodID = Java_class.getMethodID(name: "g", sig: "()I")!
         }
         @_cdecl("Java_Base_Swift_1projectionImpl")
         public func Base_Swift_projectionImpl(_ Java_env: JNIEnvPointer, _ Java_target: JavaObjectPointer, _ options: Int32) -> JavaObjectPointer {
@@ -2433,7 +2449,7 @@ final class BridgeToSwiftTests: XCTestCase {
                 super.init(Java_peer: Java_peer)
             }
 
-            @MainActor public override init() {
+            public override init() {
                 let Java_peer = jniContext {
                     let ptr = try! Self.Java_class.create(ctor: Self.Java_constructor_0_methodID, options: [], args: [])
                     return JObject(ptr)
@@ -2442,19 +2458,181 @@ final class BridgeToSwiftTests: XCTestCase {
             }
             nonisolated private static let Java_constructor_0_methodID = Java_class.getMethodID(name: "<init>", sig: "()V")!
 
-            @MainActor public override func f() -> Int {
+            public override func f() -> Int {
                 return jniContext {
                     let f_return_java: Int32 = try! Java_peer.call(method: Self.Java_f_1_methodID, options: [], args: [])
                     return Int(f_return_java)
                 }
             }
             nonisolated private static let Java_f_1_methodID = Java_class.getMethodID(name: "f", sig: "()I")!
+
+            public override func g() -> Int {
+                return jniContext {
+                    let f_return_java: Int32 = try! Java_peer.call(method: Self.Java_g_2_methodID, options: [], args: [])
+                    return Int(f_return_java)
+                }
+            }
+            nonisolated private static let Java_g_2_methodID = Java_class.getMethodID(name: "g", sig: "()I")!
         }
         @_cdecl("Java_Sub_Swift_1projectionImpl")
         public func Sub_Swift_projectionImpl(_ Java_env: JNIEnvPointer, _ Java_target: JavaObjectPointer, _ options: Int32) -> JavaObjectPointer {
             let projection = Sub.fromJavaObject(Java_target, options: JConvertibleOptions(rawValue: Int(options)))
             let factory: () -> Any = { projection }
             return SwiftClosure0.javaObject(for: factory, options: [])!
+        }
+        """, transformers: transformers)
+    }
+
+    func testMainActorStaticAndInstanceFunctions() async throws {
+        try await check(swift: """
+        #if !SKIP_BRIDGE
+        public final class C {
+            public init() {
+            }
+            @MainActor public static func f() -> Int {
+                return 1
+            }
+            public func f() -> Int {
+                return 2
+            }
+        }
+        #endif
+        """, kotlin: """
+        class C: skip.lib.SwiftProjecting {
+            constructor() {
+            }
+            fun f(): Int = 2
+
+            override fun Swift_projection(options: Int): () -> Any = Swift_projectionImpl(options)
+            private external fun Swift_projectionImpl(options: Int): () -> Any
+
+            companion object {
+                fun f(): Int = 1
+            }
+        }
+        """, swiftBridgeSupport: """
+
+        public final class C: BridgedFromKotlin, BridgedFinalClass {
+            nonisolated private static let Java_class = try! JClass(name: "C")
+            nonisolated public let Java_peer: JObject
+            nonisolated public required init(Java_ptr: JavaObjectPointer) {
+                Java_peer = JObject(Java_ptr)
+            }
+            nonisolated private static let Java_Companion_class = try! JClass(name: "C$Companion")
+            nonisolated private static let Java_Companion = JObject(Java_class.getStatic(field: Java_class.getStaticFieldID(name: "Companion", sig: "LC$Companion;")!, options: []))
+            nonisolated public static func fromJavaObject(_ obj: JavaObjectPointer?, options: JConvertibleOptions) -> Self {
+                return .init(Java_ptr: obj!)
+            }
+            nonisolated public func toJavaObject(options: JConvertibleOptions) -> JavaObjectPointer? {
+                return Java_peer.safePointer()
+            }
+
+            public init() {
+                Java_peer = jniContext {
+                    let ptr = try! Self.Java_class.create(ctor: Self.Java_constructor_0_methodID, options: [], args: [])
+                    return JObject(ptr)
+                }
+            }
+            nonisolated private static let Java_constructor_0_methodID = Java_class.getMethodID(name: "<init>", sig: "()V")!
+
+            @MainActor public static func f() -> Int {
+                return jniContext {
+                    let f_return_java: Int32 = try! Java_Companion.call(method: Java_Companion_f_1_methodID, options: [], args: [])
+                    return Int(f_return_java)
+                }
+            }
+            nonisolated private static let Java_Companion_f_1_methodID = Java_Companion_class.getMethodID(name: "f", sig: "()I")!
+
+            public func f() -> Int {
+                return jniContext {
+                    let f_return_java: Int32 = try! Java_peer.call(method: Self.Java_f_2_methodID, options: [], args: [])
+                    return Int(f_return_java)
+                }
+            }
+            nonisolated private static let Java_f_2_methodID = Java_class.getMethodID(name: "f", sig: "()I")!
+        }
+        @_cdecl("Java_C_Swift_1projectionImpl")
+        public func C_Swift_projectionImpl(_ Java_env: JNIEnvPointer, _ Java_target: JavaObjectPointer, _ options: Int32) -> JavaObjectPointer {
+            let projection = C.fromJavaObject(Java_target, options: JConvertibleOptions(rawValue: Int(options)))
+            let factory: () -> Any = { projection }
+            return SwiftClosure0.javaObject(for: factory, options: [])!
+        }
+        """, transformers: transformers)
+    }
+
+    func testNonisolatedRefiningProtocol() async throws {
+        try await check(swift: """
+        #if !SKIP_BRIDGE
+        @MainActor public protocol P {
+            func p() -> Int
+        }
+        nonisolated public protocol Q: P {
+            func q() -> Int
+        }
+        #endif
+        """, kotlin: """
+        interface P {
+            fun p(): Int
+        }
+        interface Q: P {
+            fun q(): Int
+        }
+        """, swiftBridgeSupport: """
+
+        @MainActor public protocol P {
+
+            @MainActor func p() -> Int
+        }
+        @MainActor public final class P_BridgeImpl: P, BridgedFromKotlin {
+            nonisolated private static let Java_class = try! JClass(name: "P")
+            nonisolated public let Java_peer: JObject
+            nonisolated public required init(Java_ptr: JavaObjectPointer) {
+                Java_peer = JObject(Java_ptr)
+            }
+            @MainActor public func p() -> Int {
+                return jniContext {
+                    let f_return_java: Int32 = try! Java_peer.call(method: Self.Java_p_0_methodID, options: [], args: [])
+                    return Int(f_return_java)
+                }
+            }
+            nonisolated private static let Java_p_0_methodID = Java_class.getMethodID(name: "p", sig: "()I")!
+            nonisolated public static func fromJavaObject(_ obj: JavaObjectPointer?, options: JConvertibleOptions) -> Self {
+                return .init(Java_ptr: obj!)
+            }
+            nonisolated public func toJavaObject(options: JConvertibleOptions) -> JavaObjectPointer? {
+                return Java_peer.safePointer()
+            }
+        }
+        nonisolated public protocol Q: P {
+
+            func q() -> Int
+        }
+        public final class Q_BridgeImpl: Q, BridgedFromKotlin {
+            nonisolated private static let Java_class = try! JClass(name: "Q")
+            nonisolated public let Java_peer: JObject
+            nonisolated public required init(Java_ptr: JavaObjectPointer) {
+                Java_peer = JObject(Java_ptr)
+            }
+            public func q() -> Int {
+                return jniContext {
+                    let f_return_java: Int32 = try! Java_peer.call(method: Self.Java_q_0_methodID, options: [], args: [])
+                    return Int(f_return_java)
+                }
+            }
+            nonisolated private static let Java_q_0_methodID = Java_class.getMethodID(name: "q", sig: "()I")!
+            @MainActor public func p() -> Int {
+                return jniContext {
+                    let f_return_java: Int32 = try! Java_peer.call(method: Self.Java_p_1_methodID, options: [], args: [])
+                    return Int(f_return_java)
+                }
+            }
+            nonisolated private static let Java_p_1_methodID = Java_class.getMethodID(name: "p", sig: "()I")!
+            nonisolated public static func fromJavaObject(_ obj: JavaObjectPointer?, options: JConvertibleOptions) -> Self {
+                return .init(Java_ptr: obj!)
+            }
+            nonisolated public func toJavaObject(options: JConvertibleOptions) -> JavaObjectPointer? {
+                return Java_peer.safePointer()
+            }
         }
         """, transformers: transformers)
     }

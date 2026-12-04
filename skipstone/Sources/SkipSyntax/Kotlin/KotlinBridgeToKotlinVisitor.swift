@@ -949,12 +949,12 @@ final class KotlinBridgeToKotlinVisitor {
             if let variableDeclaration = member as? KotlinVariableDeclaration {
                 let matches: (CodebaseInfo.VariableInfo) -> Bool = { $0.name == (variableDeclaration.preEscapedPropertyName ?? variableDeclaration.propertyName) && $0.isStatic == variableDeclaration.isStatic }
                 if let extensionInfo = extensions.lazy.flatMap(\.variables).first(where: matches) {
-                    // Calls through `any P` use the requirement's isolation. We don't know whether a requirement is settable, so the setter is isolated if either is
+                    // Calls through `any P` use the requirement's isolation. The setter is the extension's unless the requirement is settable
                     let requirementInfo = protocolTypeInfos.lazy.flatMap(\.variables).first(where: matches)
-                    let isRequirementMainActor = requirementInfo?.apiFlags?.options.contains(.mainActor) == true
                     let isExtensionMainActor = extensionInfo.apiFlags?.options.contains(.mainActor) == true
-                    let isMainActor = requirementInfo == nil ? isExtensionMainActor : isRequirementMainActor
-                    update(variableDeclaration, inExtensionOf: interfaceDeclaration, isRequirement: requirementInfo != nil, isMainActor: isMainActor, isSetterMainActor: isRequirementMainActor || isExtensionMainActor)
+                    let isMainActor = requirementInfo.map { $0.apiFlags?.options.contains(.mainActor) == true } ?? isExtensionMainActor
+                    let isSetterMainActor = requirementInfo?.apiFlags?.options.contains(.writeable) == true ? isMainActor : isExtensionMainActor
+                    update(variableDeclaration, inExtensionOf: interfaceDeclaration, isRequirement: requirementInfo != nil, isMainActor: isMainActor, isSetterMainActor: isSetterMainActor)
                 } else {
                     if let bridgable = variableDeclaration.checkBridgable(direction: .toKotlin, options: options, translator: translator) {
                         updateDeclaration(variableDeclaration, with: bridgable)

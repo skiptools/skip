@@ -5877,6 +5877,18 @@ final class BridgeToKotlinTests: XCTestCase {
                 }
             }
         }
+        public protocol Box: AnyObject {
+            var value: Int { get set }
+        }
+        @MainActor extension Box {
+            public var value: Int {
+                get {
+                    return 0
+                }
+                set {
+                }
+            }
+        }
         """, kotlin: """
         interface P {
             suspend fun refresh(): Unit = Async.run {
@@ -5914,6 +5926,15 @@ final class BridgeToKotlinTests: XCTestCase {
         }
         private external fun Swift_Counter_count(Java_iface: Counter): Int
         private external fun Swift_Counter_count_set(Java_iface: Counter, value: Int)
+        interface Box {
+            var value: Int
+                get() = Swift_Box_value(this)
+                set(newValue) {
+                    Swift_Box_value_set(this, newValue)
+                }
+        }
+        private external fun Swift_Box_value(Java_iface: Box): Int
+        private external fun Swift_Box_value_set(Java_iface: Box, value: Int)
         """, swiftBridgeSupport: """
         @MainActor public final class P_BridgeImpl: P, BridgedFromKotlin {
             nonisolated private static let Java_class = try! JClass(name: "P")
@@ -6019,6 +6040,35 @@ final class BridgeToKotlinTests: XCTestCase {
                 return Java_peer.safePointer()
             }
         }
+        public final class Box_BridgeImpl: Box, BridgedFromKotlin {
+            nonisolated private static let Java_class = try! JClass(name: "Box")
+            nonisolated public let Java_peer: JObject
+            nonisolated public required init(Java_ptr: JavaObjectPointer) {
+                Java_peer = JObject(Java_ptr)
+            }
+            public var value: Int {
+                get {
+                    return jniContext {
+                        let value_java: Int32 = try! Java_peer.call(method: Self.Java_get_value_methodID, options: [], args: [])
+                        return Int(value_java)
+                    }
+                }
+                set {
+                    jniContext {
+                        let value_java = Int32(newValue).toJavaParameter(options: [])
+                        try! Java_peer.call(method: Self.Java_set_value_methodID, options: [], args: [value_java])
+                    }
+                }
+            }
+            nonisolated private static let Java_get_value_methodID = Java_class.getMethodID(name: "getValue", sig: "()I")!
+            nonisolated private static let Java_set_value_methodID = Java_class.getMethodID(name: "setValue", sig: "(I)V")!
+            nonisolated public static func fromJavaObject(_ obj: JavaObjectPointer?, options: JConvertibleOptions) -> Self {
+                return .init(Java_ptr: obj!)
+            }
+            nonisolated public func toJavaObject(options: JConvertibleOptions) -> JavaObjectPointer? {
+                return Java_peer.safePointer()
+            }
+        }
         @_cdecl("Java_BridgeKt_Swift_1callback_1P_1refresh_10")
         public func BridgeKt_Swift_callback_P_refresh_0(_ Java_env: JNIEnvPointer, _ Java_target: JavaObjectPointer, _ Java_iface: JavaObjectPointer, _ f_callback: JavaObjectPointer) {
             let f_callback_swift = SwiftClosure0.closure(forJavaObject: f_callback, options: [])! as () -> Void
@@ -6053,6 +6103,16 @@ final class BridgeToKotlinTests: XCTestCase {
             SkipBridge.assumeMainActorUnchecked {
                 peer_swift.wrappedValue.count = Int(value)
             }
+        }
+        @_cdecl("Java_BridgeKt_Swift_1Box_1value")
+        public func BridgeKt_Swift_Box_value(_ Java_env: JNIEnvPointer, _ Java_target: JavaObjectPointer, _ Java_iface: JavaObjectPointer) -> Int32 {
+            let peer_swift = AnyBridging.fromJavaObject(Java_iface, options: []) as! any Box
+            return Int32(peer_swift.value)
+        }
+        @_cdecl("Java_BridgeKt_Swift_1Box_1value_1set")
+        public func BridgeKt_Swift_Box_value_set(_ Java_env: JNIEnvPointer, _ Java_target: JavaObjectPointer, _ Java_iface: JavaObjectPointer, _ value: Int32) {
+            let peer_swift = AnyBridging.fromJavaObject(Java_iface, options: []) as! any Box
+            peer_swift.value = Int(value)
         }
         """, transformers: transformers)
     }

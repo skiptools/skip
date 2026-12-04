@@ -486,10 +486,14 @@ final class KotlinBridgeToSwiftVisitor {
     ///
     /// This is redundant but harmless for members of a main actor-isolated type.
     private static func mainActorString(modifiers: Modifiers, attributes: Attributes, apiFlags: APIFlags) -> String {
-        guard !modifiers.isNonisolated else {
+        if attributes.contains(.mainActor) {
+            return "@MainActor "
+        }
+        // An unannotated override inherits the isolation of the generated declaration it overrides, which may be nonisolated
+        guard !modifiers.isNonisolated, !modifiers.isOverride else {
             return ""
         }
-        return apiFlags.options.contains(.mainActor) || attributes.contains(.mainActor) ? "@MainActor " : ""
+        return apiFlags.options.contains(.mainActor) ? "@MainActor " : ""
     }
 
     /// Modifiers for a generated witness of a nonisolated protocol requirement in a main actor-isolated type.
@@ -1072,7 +1076,17 @@ final class KotlinBridgeToSwiftVisitor {
                 guard !functionDeclaration.isEncode && !functionDeclaration.isDecodableConstructor else {
                     continue
                 }
-                let info = typeInfos.flatMap({ $0.functions }).first(where: { (($0.declarationType == .initDeclaration && functionDeclaration.type == .constructorDeclaration) || $0.name == (functionDeclaration.preEscapedName ?? functionDeclaration.name)) && $0.signature.isSameFunctionType(as: functionDeclaration.functionType) && $0.modifiers.visibility >= .fileprivate })
+                let info = typeInfos.flatMap({ $0.functions }).first(where: { (info: CodebaseInfo.FunctionInfo) -> Bool in
+                    let isInit = info.declarationType == .initDeclaration
+                    guard (isInit && functionDeclaration.type == .constructorDeclaration) || info.name == (functionDeclaration.preEscapedName ?? functionDeclaration.name) else {
+                        return false
+                    }
+                    // Kotlin represents some initializers, such as those of enums, as static functions
+                    guard isInit || info.isStatic == functionDeclaration.isStatic else {
+                        return false
+                    }
+                    return info.signature.isSameFunctionType(as: functionDeclaration.functionType) && info.modifiers.visibility >= .fileprivate
+                })
                 if functionDeclaration.isEqualImplementation {
                     hasEqualsDefinition = true
                     updateEqualsDeclaration(functionDeclaration, in: classDeclaration, info: info, swiftDefinitions: &memberDefinitions)
@@ -1509,7 +1523,8 @@ final class KotlinBridgeToSwiftVisitor {
         }
         let inheritsString = inherits.isEmpty ? "" : ": " + inherits.map { $0.description }.joined(separator: ", ")
 
-        let mainActorString = primaryTypeInfo.apiFlags?.options.contains(.mainActor) == true ? "@MainActor " : ""
+        // Preserve an explicit opt-out of isolation that would otherwise be inferred from an inherited protocol
+        let mainActorString = primaryTypeInfo.apiFlags?.options.contains(.mainActor) == true ? "@MainActor " : primaryTypeInfo.modifiers.isNonisolated ? "nonisolated " : ""
         var swift: [String] = []
         swift.append("\(mainActorString)\(visibilityString)protocol \(interfaceDeclaration.name)\(inheritsString) {")
 
@@ -1531,7 +1546,7 @@ final class KotlinBridgeToSwiftVisitor {
                 guard isBridging(attributes: functionDeclaration.attributes, visibility: interfaceDeclaration.modifiers.visibility, bridgeMemberVisibility: bridgeMemberVisibility, autoBridge: syntaxTree.autoBridge) else {
                     continue
                 }
-                let info = primaryTypeInfo.functions.first(where: { $0.name == (functionDeclaration.preEscapedName ?? functionDeclaration.name) && $0.signature.isSameFunctionType(as: functionDeclaration.functionType) && $0.modifiers.visibility >= .fileprivate })
+                let info = primaryTypeInfo.functions.first(where: { $0.name == (functionDeclaration.preEscapedName ?? functionDeclaration.name) && $0.isStatic == functionDeclaration.isStatic && $0.signature.isSameFunctionType(as: functionDeclaration.functionType) && $0.modifiers.visibility >= .fileprivate })
                 if update(member: functionDeclaration, info: info, uniquifier: functionCount, in: interfaceDeclaration, swiftDefinitions: &memberDefinitions) {
                     functionCount += 1
                 }
