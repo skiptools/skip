@@ -145,7 +145,7 @@ final class KotlinBridgeToKotlinVisitor {
         return codebaseInfo.global.dependentModules.contains { moduleName == $0.moduleName && !$0.isEmpty }
     }
 
-    @discardableResult private func update(_ variableDeclaration: KotlinVariableDeclaration, in classDeclaration: KotlinClassDeclaration? = nil, inExtensionOf interfaceDeclaration: KotlinInterfaceDeclaration? = nil) -> Bool {
+    @discardableResult private func update(_ variableDeclaration: KotlinVariableDeclaration, in classDeclaration: KotlinClassDeclaration? = nil, inExtensionOf interfaceDeclaration: KotlinInterfaceDeclaration? = nil, isRequirement: Bool = false, isMainActor: Bool? = nil, isSetterMainActor: Bool? = nil) -> Bool {
         guard !variableDeclaration.isGenerated else {
             return false
         }
@@ -156,6 +156,10 @@ final class KotlinBridgeToKotlinVisitor {
         // If this is a let constant with a supported literal value, we'll re-declare rather than bridge it
         guard !isSupportedConstant(variableDeclaration, type: bridgable.type) else {
             return false
+        }
+        if isRequirement {
+            // Swift calls Kotlin implementations of async requirements through the callback
+            KotlinBridgeToSwiftVisitor.appendCallbackFunction(for: variableDeclaration, bridgable: bridgable, modifiers: variableDeclaration.modifiers)
         }
 
         let propertyName = variableDeclaration.preEscapedPropertyName ?? variableDeclaration.propertyName
@@ -169,7 +173,7 @@ final class KotlinBridgeToKotlinVisitor {
             functionDeclaration.parent = classDeclaration ?? interfaceDeclaration
 
             let functionBridgable = FunctionBridgable(parameters: [], return: bridgable)
-            let (bodyCodeBlock, externalStatements) = addDefinitions(for: functionDeclaration, bridgable: functionBridgable, in: classDeclaration, inExtensionOf: interfaceDeclaration, isDeclaredByVariable: true)
+            let (bodyCodeBlock, externalStatements) = addDefinitions(for: functionDeclaration, bridgable: functionBridgable, in: classDeclaration, inExtensionOf: interfaceDeclaration, isMainActor: isMainActor, isDeclaredByVariable: true)
             variableDeclaration.getter = Accessor(body: bodyCodeBlock)
             let parent = interfaceDeclaration?.parent ?? variableDeclaration.parent
             (parent as? KotlinStatement)?.insert(statements: externalStatements, after: interfaceDeclaration ?? variableDeclaration)
@@ -245,8 +249,8 @@ final class KotlinBridgeToKotlinVisitor {
         } else if let interfaceDeclaration {
             if isProtocolInstance {
                 cdeclInstanceParameters = [TypeSignature.Parameter(label: "Java_iface", type: .javaObjectPointer)]
-                cdeclGetterBody.append("let peer_swift = AnyBridging.fromJavaObject(Java_iface, options: \(optionsString)) as! any \(interfaceDeclaration.name)")
-                valueString = bridgable.type.convertToCDecl(value: "peer_swift.\(propertyName)", strategy: bridgable.strategy, options: options)
+                cdeclGetterBody.append(interfaceDeclaration.peerSwiftAssignment(optionsString: optionsString, isMainActor: isMainActor))
+                valueString = bridgable.type.convertToCDecl(value: "\(peerSwiftTarget(isMainActor: isMainActor)).\(propertyName)", strategy: bridgable.strategy, options: options)
             } else {
                 cdeclInstanceParameters = []
                 valueString = bridgable.type.convertToCDecl(value: "\(interfaceDeclaration.name).\(propertyName)", strategy: bridgable.strategy, options: options)
@@ -256,12 +260,12 @@ final class KotlinBridgeToKotlinVisitor {
             valueString = bridgable.type.convertToCDecl(value: propertyName, strategy: bridgable.strategy, options: options)
         }
         if variableDeclaration.apiFlags.throwsType == .none {
-            variableDeclaration.appendMainActorIsolated(&cdeclGetterBody, in: classDeclaration, isReturn: true) { body, indentation in
+            variableDeclaration.appendMainActorIsolated(&cdeclGetterBody, in: classDeclaration, isMainActor: isMainActor, isReturn: true) { body, indentation in
                 body.append(indentation, "return " + valueString)
             }
         } else {
             cdeclGetterBody.append("do {")
-            variableDeclaration.appendMainActorIsolated(&cdeclGetterBody, 1, in: classDeclaration, isReturn: true) { body, indentation in
+            variableDeclaration.appendMainActorIsolated(&cdeclGetterBody, 1, in: classDeclaration, isMainActor: isMainActor, isReturn: true) { body, indentation in
                 body.append(indentation, "let f_return_swift = try " + valueString)
                 body.append(indentation, "return f_return_swift.toJavaObject(options: \(optionsString))")
             }
@@ -313,8 +317,8 @@ final class KotlinBridgeToKotlinVisitor {
                 }
             } else if let interfaceDeclaration {
                 if isProtocolInstance {
-                    cdeclSetterBody.append("let peer_swift = AnyBridging.fromJavaObject(Java_iface, options: \(optionsString)) as! any \(interfaceDeclaration.name)")
-                    setValueString = "peer_swift.\(propertyName) = " + bridgable.constrainedType.convertFromCDecl(value: "value", strategy: bridgable.strategy, options: options)
+                    cdeclSetterBody.append(interfaceDeclaration.peerSwiftAssignment(optionsString: optionsString, isMainActor: isSetterMainActor ?? isMainActor))
+                    setValueString = "\(peerSwiftTarget(isMainActor: isSetterMainActor ?? isMainActor)).\(propertyName) = " + bridgable.constrainedType.convertFromCDecl(value: "value", strategy: bridgable.strategy, options: options)
                 } else {
                     setValueString = "\(interfaceDeclaration.name).\(propertyName) = " + bridgable.constrainedType.convertFromCDecl(value: "value", strategy: bridgable.strategy, options: options)
                 }
@@ -322,7 +326,7 @@ final class KotlinBridgeToKotlinVisitor {
                 setValueString = propertyName + " = " + bridgable.constrainedType.convertFromCDecl(value: "value", strategy: bridgable.strategy, options: options)
             }
             let cdeclParameter = TypeSignature.Parameter(label: "value", type: bridgable.type.cdecl(strategy: bridgable.strategy, options: options))
-            variableDeclaration.appendMainActorIsolated(&cdeclSetterBody, in: classDeclaration, parameter: cdeclParameter) { body, indentation in
+            variableDeclaration.appendMainActorIsolated(&cdeclSetterBody, in: classDeclaration, isMainActor: isSetterMainActor ?? isMainActor, parameter: cdeclParameter) { body, indentation in
                 body.append(indentation, setValueString)
             }
             let cdeclSetter = CDeclFunction(name: cdeclName + "_set", cdecl: cdecl + "_1set", signature: .function(cdeclInstanceParameters + [cdeclParameter], .void, APIFlags(), nil), body: cdeclSetterBody)
@@ -367,7 +371,7 @@ final class KotlinBridgeToKotlinVisitor {
         }
     }
 
-    private func update(_ functionDeclaration: KotlinFunctionDeclaration, in classDeclaration: KotlinClassDeclaration? = nil, isBridgedSubclass: Bool = false, inExtensionOf interfaceDeclaration: KotlinInterfaceDeclaration? = nil, uniquifier: Int) -> Bool {
+    private func update(_ functionDeclaration: KotlinFunctionDeclaration, in classDeclaration: KotlinClassDeclaration? = nil, isBridgedSubclass: Bool = false, inExtensionOf interfaceDeclaration: KotlinInterfaceDeclaration? = nil, isRequirement: Bool = false, isMainActor: Bool? = nil, uniquifier: Int) -> Bool {
         guard !functionDeclaration.isGenerated || functionDeclaration.type == .constructorDeclaration else {
             return false
         }
@@ -385,8 +389,12 @@ final class KotlinBridgeToKotlinVisitor {
         updateDeclaration(functionDeclaration, with: bridgable)
         functionDeclaration.extras = Self.bridgeExtras(functionDeclaration.extras)
 
-        let (bodyCodeBlock, externalStatements) = addDefinitions(for: functionDeclaration, bridgable: bridgable, in: classDeclaration, isBridgedSubclass: isBridgedSubclass, inExtensionOf: interfaceDeclaration, isMutableStructCopyConstructor: isMutableStructCopyConstructor, uniquifier: uniquifier)
+        let (bodyCodeBlock, externalStatements) = addDefinitions(for: functionDeclaration, bridgable: bridgable, in: classDeclaration, isBridgedSubclass: isBridgedSubclass, inExtensionOf: interfaceDeclaration, isMainActor: isMainActor, isMutableStructCopyConstructor: isMutableStructCopyConstructor, uniquifier: uniquifier)
         functionDeclaration.body = bodyCodeBlock
+        if isRequirement {
+            // Swift calls Kotlin implementations of async requirements through the callback
+            KotlinBridgeToSwiftVisitor.appendCallbackFunction(for: functionDeclaration, bridgable: bridgable, modifiers: functionDeclaration.modifiers)
+        }
 
         let parent = interfaceDeclaration?.parent ?? functionDeclaration.parent
         (parent as? KotlinStatement)?.insert(statements: externalStatements, after: interfaceDeclaration ?? functionDeclaration)
@@ -408,7 +416,7 @@ final class KotlinBridgeToKotlinVisitor {
         functionDeclaration.generics = functionDeclaration.generics.compactMapBridgable(direction: .toKotlin, options: options, codebaseInfo: codebaseInfo)
     }
 
-    private func addDefinitions(for functionDeclaration: KotlinFunctionDeclaration, bridgable: FunctionBridgable, in classDeclaration: KotlinClassDeclaration? = nil, isBridgedSubclass: Bool = false, inExtensionOf interfaceDeclaration: KotlinInterfaceDeclaration? = nil, isMutableStructCopyConstructor: Bool = false, isDeclaredByVariable: Bool = false, uniquifier: Int? = nil) -> (KotlinCodeBlock, [KotlinStatement]) {
+    private func addDefinitions(for functionDeclaration: KotlinFunctionDeclaration, bridgable: FunctionBridgable, in classDeclaration: KotlinClassDeclaration? = nil, isBridgedSubclass: Bool = false, inExtensionOf interfaceDeclaration: KotlinInterfaceDeclaration? = nil, isMainActor: Bool? = nil, isMutableStructCopyConstructor: Bool = false, isDeclaredByVariable: Bool = false, uniquifier: Int? = nil) -> (KotlinCodeBlock, [KotlinStatement]) {
         let functionName = functionDeclaration.preEscapedName ?? functionDeclaration.name
         let isAsync = functionDeclaration.apiFlags.options.contains(.async)
         let isThrows = functionDeclaration.apiFlags.throwsType != .none
@@ -452,8 +460,8 @@ final class KotlinBridgeToKotlinVisitor {
                 swiftCallTarget = interfaceDeclaration.name + "."
                 externalArgumentsString = ""
             } else {
-                cdeclBody.append("let peer_swift = AnyBridging.fromJavaObject(Java_iface, options: \(optionsString)) as! any \(interfaceDeclaration.name)")
-                swiftCallTarget = "peer_swift."
+                cdeclBody.append(interfaceDeclaration.peerSwiftAssignment(optionsString: optionsString, isMainActor: isMainActor))
+                swiftCallTarget = peerSwiftTarget(isMainActor: isMainActor) + "."
                 externalArgumentsString = "this"
             }
         } else {
@@ -499,7 +507,7 @@ final class KotlinBridgeToKotlinVisitor {
             }
             if isThrows {
                 cdeclBody.append("do {")
-                functionDeclaration.appendMainActorIsolated(&cdeclBody, 1, in: classDeclaration, parameters: cdeclParameters, isReturn: true) { body, indentation in
+                functionDeclaration.appendMainActorIsolated(&cdeclBody, 1, in: classDeclaration, isMainActor: isMainActor, parameters: cdeclParameters, isReturn: true) { body, indentation in
                     body.append(indentation, cdeclBodyParameters)
                     if classType == .reference {
                         body.append(indentation, "let f_return_swift = try \(classDeclaration.signature)\(swiftArgumentsString)")
@@ -513,7 +521,7 @@ final class KotlinBridgeToKotlinVisitor {
                 cdeclBody.append(1, "return SwiftObjectNil")
                 cdeclBody.append("}")
             } else {
-                functionDeclaration.appendMainActorIsolated(&cdeclBody, in: classDeclaration, parameters: cdeclParameters, isReturn: true) { body, indentation in
+                functionDeclaration.appendMainActorIsolated(&cdeclBody, in: classDeclaration, isMainActor: isMainActor, parameters: cdeclParameters, isReturn: true) { body, indentation in
                     body.append(indentation, cdeclBodyParameters)
                     if classType == .reference {
                         body.append(indentation, "let f_return_swift = \(classDeclaration.signature)\(swiftArgumentsString)")
@@ -563,7 +571,8 @@ final class KotlinBridgeToKotlinVisitor {
             body.append("}")
 
             cdeclBody += cdeclBodyParameters
-            cdeclBody.append("Task {")
+            // Run a main actor-isolated call in a main actor task so that its result needn't be Sendable
+            cdeclBody.append(isMainActor == true ? "Task { @MainActor in" : "Task {")
             if isThrows {
                 cdeclBody.append(1, "do {")
                 if bridgable.return.type == .void {
@@ -595,7 +604,7 @@ final class KotlinBridgeToKotlinVisitor {
             body.append(externalName + "(\(externalArgumentsString))")
             if isThrows {
                 cdeclBody.append("do {")
-                functionDeclaration.appendMainActorIsolated(&cdeclBody, 1, in: classDeclaration, parameters: cdeclParameters) { body, indentation in
+                functionDeclaration.appendMainActorIsolated(&cdeclBody, 1, in: classDeclaration, isMainActor: isMainActor, parameters: cdeclParameters) { body, indentation in
                     body.append(indentation, cdeclBodyParameters)
                     body.append(indentation, "try \(swiftCallTarget)\(swiftFunctionName)\(swiftArgumentsString)")
                 }
@@ -603,7 +612,7 @@ final class KotlinBridgeToKotlinVisitor {
                 cdeclBody.append(1, "JThrowable.throw(error, options: \(optionsString), env: Java_env)")
                 cdeclBody.append("}")
             } else {
-                functionDeclaration.appendMainActorIsolated(&cdeclBody, in: classDeclaration, parameters: cdeclParameters) { body, indentation in
+                functionDeclaration.appendMainActorIsolated(&cdeclBody, in: classDeclaration, isMainActor: isMainActor, parameters: cdeclParameters) { body, indentation in
                     body.append(indentation, cdeclBodyParameters)
                     body.append(indentation, "\(swiftCallTarget)\(swiftFunctionName)\(swiftArgumentsString)")
                 }
@@ -614,7 +623,7 @@ final class KotlinBridgeToKotlinVisitor {
             if isThrows {
                 forceUnwrapString = bridgable.return.type.isOptional ? "" : "!!"
                 cdeclBody.append("do {")
-                functionDeclaration.appendMainActorIsolated(&cdeclBody, 1, in: classDeclaration, parameters: cdeclParameters, isReturn: true) { body, indentation in
+                functionDeclaration.appendMainActorIsolated(&cdeclBody, 1, in: classDeclaration, isMainActor: isMainActor, parameters: cdeclParameters, isReturn: true) { body, indentation in
                     body.append(indentation, cdeclBodyParameters)
                     body.append(indentation, "let f_return_swift = try \(swiftCallTarget)\(swiftFunctionName)\(swiftArgumentsString)")
                     body.append(indentation, "return " + bridgable.return.type.asOptional(true).convertToCDecl(value: "f_return_swift", strategy: bridgable.return.strategy, options: options))
@@ -626,7 +635,7 @@ final class KotlinBridgeToKotlinVisitor {
                 cdeclReturnType = bridgable.return.type.asOptional(true).cdecl(strategy: bridgable.return.strategy, options: options)
             } else {
                 forceUnwrapString = ""
-                functionDeclaration.appendMainActorIsolated(&cdeclBody, in: classDeclaration, parameters: cdeclParameters, isReturn: true) { body, indentation in
+                functionDeclaration.appendMainActorIsolated(&cdeclBody, in: classDeclaration, isMainActor: isMainActor, parameters: cdeclParameters, isReturn: true) { body, indentation in
                     body.append(indentation, cdeclBodyParameters)
                     body.append(indentation, "let f_return_swift = \(swiftCallTarget)\(swiftFunctionName)\(swiftArgumentsString)")
                     body.append(indentation, "return " + functionDeclaration.returnType.convertToCDecl(value: "f_return_swift", strategy: bridgable.return.strategy, options: options))
@@ -933,14 +942,19 @@ final class KotlinBridgeToKotlinVisitor {
                 return nil
             }
         }
+        // This protocol and the protocols it inherits, whose requirements calls through `any P` dispatch to
+        let protocolTypeInfos = codebaseInfo.global.protocolSignatures(forNamed: interfaceDeclaration.signature).compactMap { codebaseInfo.primaryTypeInfo(forNamed: $0) }
         var extensionFunctionCount = 0
         for member in interfaceDeclaration.members {
             if let variableDeclaration = member as? KotlinVariableDeclaration {
-                let isExtension = extensions.contains { info in
-                    info.variables.contains { $0.name == (variableDeclaration.preEscapedPropertyName ?? variableDeclaration.propertyName) }
-                }
-                if isExtension {
-                    update(variableDeclaration, inExtensionOf: interfaceDeclaration)
+                let matches: (CodebaseInfo.VariableInfo) -> Bool = { $0.name == (variableDeclaration.preEscapedPropertyName ?? variableDeclaration.propertyName) && $0.isStatic == variableDeclaration.isStatic }
+                if let extensionInfo = extensions.lazy.flatMap(\.variables).first(where: matches) {
+                    // Calls through `any P` use the requirement's isolation. The setter is the extension's unless the requirement is settable
+                    let requirementInfo = protocolTypeInfos.lazy.flatMap(\.variables).first(where: matches)
+                    let isExtensionMainActor = extensionInfo.apiFlags?.options.contains(.mainActor) == true
+                    let isMainActor = requirementInfo.map { $0.apiFlags?.options.contains(.mainActor) == true } ?? isExtensionMainActor
+                    let isSetterMainActor = requirementInfo?.apiFlags?.options.contains(.writeable) == true ? isMainActor : isExtensionMainActor
+                    update(variableDeclaration, inExtensionOf: interfaceDeclaration, isRequirement: requirementInfo != nil, isMainActor: isMainActor, isSetterMainActor: isSetterMainActor)
                 } else {
                     if let bridgable = variableDeclaration.checkBridgable(direction: .toKotlin, options: options, translator: translator) {
                         updateDeclaration(variableDeclaration, with: bridgable)
@@ -948,11 +962,12 @@ final class KotlinBridgeToKotlinVisitor {
                     }
                 }
             } else if let functionDeclaration = member as? KotlinFunctionDeclaration {
-                let isExtension = extensions.contains { info in
-                    info.functions.contains { $0.name == (functionDeclaration.preEscapedName ?? functionDeclaration.name) && $0.signature == functionDeclaration.functionType }
-                }
-                if isExtension {
-                    if update(functionDeclaration, inExtensionOf: interfaceDeclaration, uniquifier: extensionFunctionCount) {
+                let matches: (CodebaseInfo.FunctionInfo) -> Bool = { $0.name == (functionDeclaration.preEscapedName ?? functionDeclaration.name) && $0.isStatic == functionDeclaration.isStatic && $0.signature.isSameFunctionType(as: functionDeclaration.functionType) }
+                if let extensionInfo = extensions.lazy.flatMap(\.functions).first(where: matches) {
+                    // Calls through `any P` use the requirement's isolation
+                    let requirementInfo = protocolTypeInfos.lazy.flatMap(\.functions).first(where: matches)
+                    let isMainActor = (requirementInfo ?? extensionInfo).apiFlags?.options.contains(.mainActor) == true
+                    if update(functionDeclaration, inExtensionOf: interfaceDeclaration, isRequirement: requirementInfo != nil, isMainActor: isMainActor, uniquifier: extensionFunctionCount) {
                         extensionFunctionCount += 1
                     }
                 } else {
@@ -1968,19 +1983,31 @@ private extension TypeSignature {
     }
 }
 
+private extension KotlinInterfaceDeclaration {
+    /// The protocol peer, boxed for main actor-isolated calls because a main actor-isolated protocol doesn't imply that its existential is `Sendable`.
+    func peerSwiftAssignment(optionsString: String, isMainActor: Bool?) -> String {
+        let peer = "AnyBridging.fromJavaObject(Java_iface, options: \(optionsString)) as! any \(name)"
+        return "let peer_swift = " + (isMainActor == true ? "UncheckedSendableBox(\(peer))" : peer)
+    }
+}
+
+private func peerSwiftTarget(isMainActor: Bool?) -> String {
+    return isMainActor == true ? "peer_swift.wrappedValue" : "peer_swift"
+}
+
 private extension KotlinVariableDeclaration {
     func isMainActorIsolated(in classDeclaration: KotlinClassDeclaration?) -> Bool {
         return SkipSyntax.isMainActorIsolated(in: classDeclaration, attributes: attributes, modifiers: modifiers, isAsync: apiFlags.options.contains(.async))
     }
 
-    func appendMainActorIsolated(_ swift: inout [String], _ indentation: Indentation = 0, in classDeclaration: KotlinClassDeclaration?, parameter: TypeSignature.Parameter? = nil, isReturn: Bool = false, block: (inout [String], Indentation) -> Void) {
+    func appendMainActorIsolated(_ swift: inout [String], _ indentation: Indentation = 0, in classDeclaration: KotlinClassDeclaration?, isMainActor: Bool? = nil, parameter: TypeSignature.Parameter? = nil, isReturn: Bool = false, block: (inout [String], Indentation) -> Void) {
         let locals: [String]
         if let parameter, let label = parameter.label, parameter.type.shouldWrapForMainActorIsolation {
             locals = [label]
         } else {
             locals = []
         }
-        SkipSyntax.appendMainActorIsolated(&swift, indentation, in: classDeclaration, locals: locals, attributes: attributes, modifiers: modifiers, isThrows: apiFlags.throwsType != .none, isAsync: apiFlags.options.contains(.async), isReturn: isReturn, block: block)
+        SkipSyntax.appendMainActorIsolated(&swift, indentation, in: classDeclaration, isMainActor: isMainActor, locals: locals, attributes: attributes, modifiers: modifiers, isThrows: apiFlags.throwsType != .none, isAsync: apiFlags.options.contains(.async), isReturn: isReturn, block: block)
     }
 }
 
@@ -1989,14 +2016,15 @@ private extension KotlinFunctionDeclaration {
         return SkipSyntax.isMainActorIsolated(in: classDeclaration, attributes: attributes, modifiers: modifiers, isAsync: apiFlags.options.contains(.async))
     }
 
-    func appendMainActorIsolated(_ swift: inout [String], _ indentation: Indentation = 0, in classDeclaration: KotlinClassDeclaration?, parameters: [TypeSignature.Parameter] = [], isReturn: Bool = false, block: (inout [String], Indentation) -> Void) {
+    func appendMainActorIsolated(_ swift: inout [String], _ indentation: Indentation = 0, in classDeclaration: KotlinClassDeclaration?, isMainActor: Bool? = nil, parameters: [TypeSignature.Parameter] = [], isReturn: Bool = false, block: (inout [String], Indentation) -> Void) {
         let locals = parameters.filter { $0.label != nil && $0.type.shouldWrapForMainActorIsolation }.map { $0.label! }
-        SkipSyntax.appendMainActorIsolated(&swift, indentation, in: classDeclaration, locals: locals, attributes: attributes, modifiers: modifiers, isThrows: apiFlags.throwsType != .none, isAsync: apiFlags.options.contains(.async), isReturn: isReturn, block: block)
+        SkipSyntax.appendMainActorIsolated(&swift, indentation, in: classDeclaration, isMainActor: isMainActor, locals: locals, attributes: attributes, modifiers: modifiers, isThrows: apiFlags.throwsType != .none, isAsync: apiFlags.options.contains(.async), isReturn: isReturn, block: block)
     }
 }
 
-private func appendMainActorIsolated(_ swift: inout [String], _ indentation: Indentation = 0, in classDeclaration: KotlinClassDeclaration?, locals: [String] = [], attributes: Attributes, modifiers: Modifiers, isThrows: Bool = false, isAsync: Bool = false, isReturn: Bool = false, block: (inout [String], Indentation) -> Void) {
-    guard isMainActorIsolated(in: classDeclaration, attributes: attributes, modifiers: modifiers, isAsync: isAsync) else {
+private func appendMainActorIsolated(_ swift: inout [String], _ indentation: Indentation = 0, in classDeclaration: KotlinClassDeclaration?, isMainActor: Bool? = nil, locals: [String] = [], attributes: Attributes, modifiers: Modifiers, isThrows: Bool = false, isAsync: Bool = false, isReturn: Bool = false, block: (inout [String], Indentation) -> Void) {
+    // An explicit isolation overrides the declaration's own
+    guard isMainActor ?? isMainActorIsolated(in: classDeclaration, attributes: attributes, modifiers: modifiers, isAsync: isAsync) else {
         block(&swift, indentation)
         return
     }

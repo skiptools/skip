@@ -117,6 +117,17 @@ final class BridgeSendabilityTests: XCTestCase {
         assertReturnIsolation(bridge, unsafe: true)
     }
 
+    func testTranspiledMainActorResult() async throws {
+        // The generated projection of a main actor-isolated type is main actor-isolated, and so Sendable
+        let bridge = try await generateBridge(swift: """
+        #if !SKIP_BRIDGE
+        @MainActor public final class Component { public var value: Int = 0 }
+        public protocol API { func fetch() async throws -> Component }
+        #endif
+        """, native: false)
+        assertReturnIsolation(bridge, unsafe: false)
+    }
+
     /// The index just past the `}` closing the first `{` at or after `index`.
     private static func closingBraceIndex(after index: String.Index, in text: String) -> String.Index {
         var depth = 0
