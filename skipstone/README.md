@@ -170,6 +170,26 @@ Skip 1.7.0*: skipstone plugin to: /Users/marc/Library/Developer/Xcode/DerivedDat
 >
 > When in doubt, always just quit Xcode manually and re-launch your workspace from the `skipstone` folder from the Terminal again, and then verify that the local build of `skipstone` is being used with the logging indicators above.
 
+## Android SwiftUI imports
+
+Generated native package manifests alias the Android `SwiftUI` compatibility target to
+`SkipCompatibilitySwiftUI` on dependencies on the `SkipFuseUI` product. SwiftPM forwards the alias
+to those consumers, so their `import SwiftUI` and qualified `SwiftUI` references keep working.
+Unrelated packages no longer discover that module through `canImport(SwiftUI)`, which otherwise
+activates Apple-only extensions in packages such as swift-clocks and swift-dependencies during
+incremental builds. Apple-platform manifests are unchanged.
+
+Android builds of these generated packages use a `swiftui-imports` subdirectory of the selected
+scratch directory. This keeps old, unaliased `SwiftUI.swiftmodule` artifacts out of their search
+paths without deleting existing build outputs.
+
+Run the compiler regression, including an upgrade from old build outputs and a forced warm
+rebuild, on a host with a matching Swift Android SDK installed:
+
+```console
+SKIP_TEST_ANDROID_SWIFTUI_IMPORTS=1 swift test --filter AndroidSwiftUIImportTests
+```
+
 ## Releasing Skip
 
 A release of Skip publishes a new version of both the `skip` command-line tool and the `skip`

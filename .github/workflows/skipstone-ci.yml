@@ -145,6 +145,9 @@ jobs:
           #- 'r29'
 
     steps:
+      - name: Checkout compiler regression tests
+        uses: actions/checkout@v7
+
       - uses: Homebrew/actions/setup-homebrew@main
 
       # The transpiled (Lite) and Fuse framework `swift test` runs execute the Kotlin suite under
@@ -220,6 +223,11 @@ jobs:
           skip android sdk install ${sdk_arg} ${ndk_arg}
 
       - run: skip android build --version
+
+      - name: Verify Android SwiftUI import isolation on warm builds
+        env:
+          SKIP_TEST_ANDROID_SWIFTUI_IMPORTS: "1"
+        run: swift test --package-path skipstone --filter AndroidSwiftUIImportTests --jobs 4
 
       #- run: skip doctor
 

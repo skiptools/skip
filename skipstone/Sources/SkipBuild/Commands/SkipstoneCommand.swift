@@ -683,6 +683,10 @@ struct SkipstoneCommand: BuildPluginOptionsCommand, StreamingCommand {
                 """
             }
 
+            if createdIds.contains("skip-fuse-ui") {
+                packageAddendum += AndroidSwiftUIImports.packageAddendum
+            }
+
             // Targets can use a custom path, including a test package nested inside the
             // component package. Mirror the target's owning package, not a fixed ancestor.
             let mirrorSource = try Self.packageRoot(containing: projectFolderPath, fs: fs)
