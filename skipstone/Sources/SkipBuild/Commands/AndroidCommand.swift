@@ -718,6 +718,10 @@ protocol AndroidOperationCommand : MessageCommand, ToolchainOptionsCommand {
 }
 
 extension AndroidOperationCommand {
+    var swiftScratchPath: String? {
+        AndroidSwiftUIImports.scratchPath(packagePath: toolchainOptions.packagePath ?? ".", configuredPath: toolchainOptions.scratchPath)
+    }
+
     /// Default runtime options for commands that don't expose the flag (e.g. build, toolchain version)
     var androidRuntimeOptions: AndroidRuntimeOptions { AndroidRuntimeOptions() }
 
@@ -882,8 +886,9 @@ extension AndroidOperationCommand {
         }
         // resolve every generated manifest's local dependencies against the root Packages/ links, so each package has one path and re-plans stay incremental
         env["SKIP_LOCAL_PACKAGES_PATH"] = URL(fileURLWithPath: toolchainOptions.packagePath ?? ".").appendingPathComponent("Packages", isDirectory: true).standardizedFileURL.path
-        // pass-through the "--scratch-path" flag to the underlying build command
-        if let scratchPath = toolchainOptions.scratchPath {
+        // Generated SwiftUI aliases need a products directory without the old unaliased shim.
+        let scratchPath = swiftScratchPath
+        if let scratchPath {
             cmd += ["--scratch-path", scratchPath]
         }
         // pass-through the "--configuration" flag to the underlying build command
@@ -995,7 +1000,7 @@ extension AndroidOperationCommand {
         if let packagePath = toolchainOptions.packagePath {
             binPathCmd += ["--package-path", packagePath]
         }
-        if let scratchPath = toolchainOptions.scratchPath {
+        if let scratchPath {
             binPathCmd += ["--scratch-path", scratchPath]
         }
         if let configuration = toolchainOptions.configuration {
@@ -1067,7 +1072,7 @@ extension AndroidOperationCommand {
             } else {
                 // Fallback to the legacy path construction
                 buildOutputFolder = [
-                    toolchainOptions.scratchPath ?? (packageDir + "/.build"),
+                    swiftScratchPath ?? (packageDir + "/.build"),
                     arch.tripleKey(api: toolchainOptions.androidAPILevel, sdkVersion: tc.swiftSDKVersion),
                     buildConfig.rawValue,
                 ].joined(separator: "/")
