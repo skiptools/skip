@@ -64,6 +64,47 @@ final class AndroidSwiftUIImportTests: XCTestCase {
                        try dumpTargets(manifest + AndroidSwiftUIImports.packageAddendum, android: false) as NSArray)
     }
 
+    func testIndirectSwiftUIConsumerGetsIsolatedScratchDirectory() async throws {
+        let root = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let target = root.appendingPathComponent("Sources/Consumer")
+        let skip = target.appendingPathComponent("Skip")
+        let feature = root.appendingPathComponent("feature")
+        let swiftUI = root.appendingPathComponent("skip-fuse-ui")
+        for directory in [skip, feature, swiftUI] {
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        }
+        try """
+        // swift-tools-version: 6.1
+        import PackageDescription
+        let package = Package(name: "Example", dependencies: [.package(path: "feature")], targets: [
+            .target(name: "Consumer", dependencies: [.product(name: "Feature", package: "feature")])
+        ])
+        """.write(to: root.appendingPathComponent("Package.swift"), atomically: true, encoding: .utf8)
+        try "public let value = 1".write(to: target.appendingPathComponent("Consumer.swift"), atomically: true, encoding: .utf8)
+        try "skip:\n  mode: 'native'\n".write(to: skip.appendingPathComponent("skip.yml"), atomically: true, encoding: .utf8)
+        let output = root.appendingPathComponent("output/Consumer")
+        // SkipTranspile emits --dependency for recursiveTargetDependencies, including the
+        // SkipFuseUI reached through Feature even though Consumer does not declare it.
+        _ = try await skipstone([
+            "skipstone", "--project", target.path, "--skip-folder", skip.path,
+            "--sourcehash", output.appendingPathComponent(".sourcehash").path,
+            "--output-folder", output.appendingPathComponent("src/main").path,
+            "--module-root", output.path, "--module", "Consumer:" + target.path,
+            "--dependency", "Feature:feature:" + feature.path,
+            "--dependency", "SkipFuseUI:skip-fuse-ui:" + swiftUI.path
+        ])
+        let generatedPackage = output.appendingPathComponent("src/main/swift")
+        let generated = try String(contentsOf: generatedPackage.appendingPathComponent("Package.swift"), encoding: .utf8)
+        XCTAssertTrue(generated.contains(AndroidSwiftUIImports.marker))
+        let legacy = output.appendingPathComponent("build/swift")
+        XCTAssertEqual(AndroidSwiftUIImports.scratchPath(packagePath: generatedPackage.path, configuredPath: legacy.path), legacy.appendingPathComponent("swiftui-imports").path)
+        let targets = try dumpTargets(generated, android: true)
+        let dependencies = try XCTUnwrap(targets[0]["dependencies"] as? [[String: Any]])
+        XCTAssertEqual(dependencies.count, 1)
+        XCTAssertEqual((dependencies[0]["product"] as? [Any])?.first as? String, "Feature")
+    }
+
     func testExistingSwiftUIAliasIsPreserved() throws {
         let manifest = """
         // swift-tools-version: 6.1
@@ -141,11 +182,11 @@ final class AndroidSwiftUIImportTests: XCTestCase {
         public let value = 1
         """
         try write("App/Sources/Unrelated/Probe.swift", probe)
-        try write("App/Sources/App/App.swift", "import SwiftUI\nimport Unrelated\nimport Feature\npublic let view = SwiftUI.View()")
+        try write("App/Sources/App/App.swift", "import Unrelated\nimport Feature\nprivate let view = featureView")
         let appManifest = """
         // swift-tools-version: 6.1
         import PackageDescription
-        let package = Package(name: "Example", products: [.library(name: "App", type: .dynamic, targets: ["App"])], dependencies: [.package(path: "../skip-fuse-ui"), .package(path: "../feature")], targets: [.target(name: "Unrelated"), .target(name: "App", dependencies: ["Unrelated", .product(name: "Feature", package: "feature"), .product(name: "SkipFuseUI", package: "skip-fuse-ui")])])
+        let package = Package(name: "Example", products: [.library(name: "App", type: .dynamic, targets: ["App"])], dependencies: [.package(path: "../feature")], targets: [.target(name: "Unrelated"), .target(name: "App", dependencies: ["Unrelated", .product(name: "Feature", package: "feature")])])
         """
         try write("App/Package.swift", appManifest)
         #if arch(arm64)
