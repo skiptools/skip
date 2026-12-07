@@ -373,6 +373,19 @@ final class BuiltinTypeTests: XCTestCase {
         tab${"\t"}quote${"\""}heart${"\u2665"}${"\u000C"}${"\u0000"} ${foo}"""
         """##)
 
+        // Escapes next to escapes, letters, interpolations, `$` and quotes
+        try await check(swift: ##"""
+        let s = """
+            \\\\\n\t \\n \\u{41}
+            \n\(foo)\t $\n
+            \"""
+            """
+        """##, kotlin: ##"""
+        internal val s = """${"\\"}${"\\"}${"\n"}${"\t"} ${"\\"}n ${"\\"}u{41}
+        ${"\n"}${foo}${"\t"} ${"$"}${"\n"}
+        ${"\""}"""""
+        """##)
+
         // Raw strings have no escapes
         try await check(swift: ##"#"a\nb"#"##, kotlin: ##""""a\nb""""##)
     }
