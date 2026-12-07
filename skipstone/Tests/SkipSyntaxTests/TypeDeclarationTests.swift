@@ -657,6 +657,43 @@ final class TypeDeclarationTests: XCTestCase {
         """)
     }
 
+    func testSelfProtocolConformance() async throws {
+        try await check(supportingSwift: """
+        protocol Identifiable {
+            associatedtype ID
+            var id: ID { get }
+        }
+        """, swift: """
+        enum E: Identifiable {
+            case a
+            var id: Self { self }
+        }
+        class C<T>: Identifiable {
+            var id: Self { self }
+        }
+        final class D {
+        }
+        extension D: Identifiable {
+            var id: Self { self }
+        }
+        """, kotlin: """
+        internal enum class E: Identifiable<E> {
+            a;
+            override val id: E
+                get() = this
+        }
+        internal open class C<T>: Identifiable<C<T>> {
+            override val id: C<T>
+                get() = this
+        }
+        internal class D: Identifiable<D> {
+
+            override val id: D
+                get() = this
+        }
+        """)
+    }
+
     func testGenericInheritance() async throws {
         try await check(swift: """
         class Base<T> {
