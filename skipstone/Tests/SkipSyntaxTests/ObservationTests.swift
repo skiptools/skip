@@ -118,6 +118,34 @@ final class ObservationTests: XCTestCase {
         """)
     }
 
+    func testObservableObjectWithFoundationImport() async throws {
+        try await check(swift: """
+        import Foundation
+
+        class C: ObservableObject {
+            @Published var a = 1
+        }
+        """, kotlin: """
+        import androidx.compose.runtime.Stable
+        import androidx.compose.runtime.mutableStateOf
+        import skip.model.*
+
+        import skip.foundation.*
+
+        @Stable
+        internal open class C: ObservableObject {
+            override val objectWillChange = ObservableObjectPublisher()
+            internal open var a: Int
+                get() = _a.wrappedValue
+                set(newValue) {
+                    objectWillChange.send()
+                    _a.wrappedValue = newValue
+                }
+            internal var _a: skip.model.Published<Int> = skip.model.Published(1)
+        }
+        """)
+    }
+
     func testObservableObject() async throws {
         try await check(swift: """
         import Combine
@@ -176,6 +204,7 @@ final class ObservationTests: XCTestCase {
         """, kotlin: """
         import androidx.compose.runtime.Stable
         import androidx.compose.runtime.mutableStateOf
+        import skip.model.*
 
         @Stable
         internal open class C: ObservableObject {
@@ -213,6 +242,7 @@ final class ObservationTests: XCTestCase {
         """, kotlin: """
         import androidx.compose.runtime.Stable
         import androidx.compose.runtime.mutableStateOf
+        import skip.model.*
 
         @Stable
         internal open class C: ObservableObject {
@@ -316,6 +346,7 @@ final class ObservationTests: XCTestCase {
         """, kotlin: """
         import androidx.compose.runtime.Stable
         import androidx.compose.runtime.mutableStateOf
+        import skip.model.*
 
         @Stable
         internal open class O: ObservableObject {
