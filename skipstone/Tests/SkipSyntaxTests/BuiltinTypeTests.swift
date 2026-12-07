@@ -281,6 +281,10 @@ final class BuiltinTypeTests: XCTestCase {
         // Swift's form-feed '\f' does not exist in Kotlin
         try await check(swift: #""\f""#, kotlin: #""\u000C""#)
         try await check(swift: #""\\f""#, kotlin: #""\\f""#)
+
+        // Swift's null '\0' does not exist in Kotlin
+        try await check(swift: #""a\0b""#, kotlin: #""a\u0000b""#)
+        try await check(swift: #""\\0""#, kotlin: #""\\0""#)
     }
 
     func testUnicodeLiteralStrings() async throws {
@@ -355,6 +359,22 @@ final class BuiltinTypeTests: XCTestCase {
         internal val s = \"""abc
         ${"$"}xyz""\"
         """)
+    }
+
+    func testMultilineStringEscapes() async throws {
+        // Kotlin triple-quoted strings do not process escapes
+        try await check(swift: ##"""
+        let s = """
+            {"a": "x\\"y\\n"}
+            tab\tquote\"heart\u{2665}\f\0 \(foo)
+            """
+        """##, kotlin: ##"""
+        internal val s = """{"a": "x${"\\"}"y${"\\"}n"}
+        tab${"\t"}quote${"\""}heart${"\u2665"}${"\u000C"}${"\u0000"} ${foo}"""
+        """##)
+
+        // Raw strings have no escapes
+        try await check(swift: ##"#"a\nb"#"##, kotlin: ##""""a\nb""""##)
     }
 
     func testCharacterLiteral() async throws {

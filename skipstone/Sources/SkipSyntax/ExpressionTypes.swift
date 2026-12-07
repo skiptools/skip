@@ -1892,6 +1892,7 @@ final class PrefixOperator: Expression {
 final class StringLiteral: Expression {
     let segments: [StringLiteralSegment<Expression>]
     let isMultiline: Bool
+    let isRaw: Bool
     var expressibleByStringLiteralType: TypeSignature?
     var expressibleByStringInterpolationType: (TypeSignature, TypeSignature)?
     var isInterpolated: Bool {
@@ -1904,9 +1905,10 @@ final class StringLiteral: Expression {
         }
     }
 
-    init(segments: [StringLiteralSegment<Expression>], isMultiline: Bool = false, syntax: SyntaxProtocol? = nil, sourceFile: Source.FilePath? = nil, sourceRange: Source.Range? = nil) {
+    init(segments: [StringLiteralSegment<Expression>], isMultiline: Bool = false, isRaw: Bool = false, syntax: SyntaxProtocol? = nil, sourceFile: Source.FilePath? = nil, sourceRange: Source.Range? = nil) {
         self.segments = segments
         self.isMultiline = isMultiline
+        self.isRaw = isRaw
         super.init(type: .stringLiteral, syntax: syntax, sourceFile: sourceFile, sourceRange: sourceRange)
     }
 
@@ -1914,7 +1916,8 @@ final class StringLiteral: Expression {
         guard syntax.kind == .stringLiteralExpr, let stringLiteralExpr = syntax.as(StringLiteralExprSyntax.self) else {
             return nil
         }
-        let isMultiline = stringLiteralExpr.openingPounds != nil || stringLiteralExpr.openingQuote.tokenKind == .multilineStringQuote
+        let isRaw = stringLiteralExpr.openingPounds != nil
+        let isMultiline = isRaw || stringLiteralExpr.openingQuote.tokenKind == .multilineStringQuote
         var segments: [StringLiteralSegment<Expression>] = []
         for segmentSyntax in stringLiteralExpr.segments {
             switch segmentSyntax {
@@ -1931,7 +1934,7 @@ final class StringLiteral: Expression {
                 segments.append(.expression(expression))
             }
         }
-        return StringLiteral(segments: segments, isMultiline: isMultiline, syntax: syntax, sourceFile: syntaxTree.source.file, sourceRange: syntax.range(in: syntaxTree.source))
+        return StringLiteral(segments: segments, isMultiline: isMultiline, isRaw: isRaw, syntax: syntax, sourceFile: syntaxTree.source.file, sourceRange: syntax.range(in: syntaxTree.source))
     }
 
     override func inferTypes(context: TypeInferenceContext, expecting: TypeSignature) -> TypeInferenceContext {
