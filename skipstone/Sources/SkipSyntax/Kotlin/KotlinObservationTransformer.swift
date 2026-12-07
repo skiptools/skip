@@ -7,6 +7,7 @@ final class KotlinObservationTransformer: KotlinTransformer {
             } else if let classDeclaration = node as? KotlinClassDeclaration {
                 if classDeclaration.attributes.contains(.observable) {
                     addKotlinObservationDependencies(to: syntaxTree)
+                    syntaxTree.dependencies.imports.insert("skip.model.*") // Swift's Foundation exports Observation
                     updateObservableClass(statement: classDeclaration, translator: translator)
                 } else if classDeclaration.type == .classDeclaration {
                     if handleObservableObject(statement: classDeclaration, translator: translator) {

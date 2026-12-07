@@ -78,6 +78,7 @@ final class ObservationTests: XCTestCase {
         import androidx.compose.runtime.Stable
         import androidx.compose.runtime.mutableStateOf
         import skip.lib.Array
+        import skip.model.*
 
         @Stable
         internal open class C: Observable {
@@ -87,6 +88,32 @@ final class ObservationTests: XCTestCase {
                     _a.wrappedValue = newValue.sref()
                 }
             internal var _a: skip.model.Observed<Array<A>> = skip.model.Observed(arrayOf())
+        }
+        """)
+    }
+
+    func testObservableWithFoundationImport() async throws {
+        try await check(swift: """
+        import Foundation
+
+        @Observable class C {
+            var a = 1
+        }
+        """, kotlin: """
+        import androidx.compose.runtime.Stable
+        import androidx.compose.runtime.mutableStateOf
+        import skip.model.*
+
+        import skip.foundation.*
+
+        @Stable
+        internal open class C: Observable {
+            internal open var a: Int
+                get() = _a.wrappedValue
+                set(newValue) {
+                    _a.wrappedValue = newValue
+                }
+            internal var _a: skip.model.Observed<Int> = skip.model.Observed(1)
         }
         """)
     }
