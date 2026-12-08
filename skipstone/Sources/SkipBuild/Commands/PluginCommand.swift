@@ -323,10 +323,8 @@ class SkipBuildPlugin @Inject constructor(private val os: ExecOperations) : Plug
             val catalogCompileSdk = catalogCompilePlatform?.getOrNull(0)?.toIntOrNull()
             val catalogCompileSdkMinor = catalogCompilePlatform?.getOrNull(1)?.toIntOrNull()
             if (catalogCompileSdk != null && catalogCompileSdkMinor != null && catalogCompileSdkMinor > 0) {
-                // the kotlin-dsl plugin compiles Action lambdas with the action's argument as the receiver
                 val raiseCompileSdkMinor = Action<Any> {
-                    val androidExtension = this
-                    androidExtension.withGroovyBuilder {
+                    withGroovyBuilder {
                         val compileSdk = getProperty("compileSdk") as Int?
                         val compileSdkMinor = getProperty("compileSdkMinor") as Int?
                         if (compileSdk == catalogCompileSdk && compileSdkMinor == null) {
