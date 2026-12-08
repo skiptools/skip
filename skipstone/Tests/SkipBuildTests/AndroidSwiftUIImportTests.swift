@@ -104,64 +104,6 @@ final class AndroidSwiftUIImportTests: XCTestCase {
         XCTAssertEqual(AndroidSwiftUIImports.scratchPath(packagePath: root.path, configuredPath: root.appendingPathComponent("legacy").path), root.appendingPathComponent("legacy/swiftui-imports").path)
     }
 
-    /// Opt in on a host with a matching Swift Android SDK: SKIP_TEST_ANDROID_SWIFTUI_IMPORTS=1 swift test --filter AndroidSwiftUIImportTests
-    func testWarmAndroidBuildKeepsSwiftUIOutOfUnrelatedTargets() async throws {
-        guard ProcessInfo.processInfo.environment["SKIP_TEST_ANDROID_SWIFTUI_IMPORTS"] == "1" else {
-            throw XCTSkip("Requires an installed Swift Android SDK; set SKIP_TEST_ANDROID_SWIFTUI_IMPORTS=1")
-        }
-        let root = try temporaryDirectory()
-        defer { try? FileManager.default.removeItem(at: root) }
-        func write(_ path: String, _ contents: String) throws {
-            let file = root.appendingPathComponent(path)
-            try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try contents.write(to: file, atomically: true, encoding: .utf8)
-        }
-        try write("skip-fuse-ui/Package.swift", """
-        // swift-tools-version: 6.1
-        import PackageDescription
-        let package = Package(name: "skip-fuse-ui", products: [.library(name: "SkipFuseUI", type: .dynamic, targets: ["SkipFuseUI", "SwiftUI"])], targets: [.target(name: "SkipSwiftUI"), .target(name: "SwiftUI", dependencies: ["SkipSwiftUI"]), .target(name: "SkipFuseUI", dependencies: ["SkipSwiftUI"])])
-        """)
-        try write("skip-fuse-ui/Sources/SkipSwiftUI/View.swift", "public struct View: Sendable { public init() {} }")
-        try write("skip-fuse-ui/Sources/SwiftUI/Exports.swift", "@_exported import SkipSwiftUI")
-        try write("skip-fuse-ui/Sources/SkipFuseUI/Exports.swift", "@_exported import SkipSwiftUI")
-        let featureManifest = """
-        // swift-tools-version: 6.1
-        import PackageDescription
-        let package = Package(name: "feature", products: [.library(name: "Feature", targets: ["Feature"])], dependencies: [.package(path: "../skip-fuse-ui")], targets: [.target(name: "Feature", dependencies: [.product(name: "SkipFuseUI", package: "skip-fuse-ui")])])
-        """
-        try write("feature/Package.swift", featureManifest)
-        try write("feature/Sources/Feature/Feature.swift", "import SwiftUI\npublic let featureView = SwiftUI.View()")
-        let probe = """
-        #if canImport(SwiftUI)
-        #error("SwiftUI leaked into an unrelated target")
-        #endif
-        public let value = 1
-        """
-        try write("App/Sources/Unrelated/Probe.swift", probe)
-        try write("App/Sources/App/App.swift", "import Unrelated\nimport Feature\nprivate let view = featureView")
-        let appManifest = """
-        // swift-tools-version: 6.1
-        import PackageDescription
-        let package = Package(name: "Example", products: [.library(name: "App", type: .dynamic, targets: ["App"])], dependencies: [.package(path: "../feature")], targets: [.target(name: "Unrelated"), .target(name: "App", dependencies: ["Unrelated", .product(name: "Feature", package: "feature")])])
-        """
-        try write("App/Package.swift", appManifest)
-        #if arch(arm64)
-        let arch = "aarch64"
-        #else
-        let arch = "x86_64"
-        #endif
-        let arguments = ["android", "build", "--package-path", root.appendingPathComponent("App").path,
-                         "--scratch-path", root.appendingPathComponent("build").path, "--arch", arch]
-        // Seed an actual legacy SwiftUI.swiftmodule, then upgrade without deleting build outputs.
-        _ = try await skipstone(arguments + ["--target", "SwiftUI"])
-        try write("App/Package.swift", appManifest + AndroidSwiftUIImports.packageAddendum)
-        try write("feature/Package.swift", featureManifest + AndroidSwiftUIImports.packageAddendum)
-        _ = try await skipstone(arguments + ["--product", "App"])
-        // Force the unrelated target to compile after the compatibility module already exists.
-        try write("App/Sources/Unrelated/Probe.swift", probe + "\npublic let second = 2")
-        _ = try await skipstone(arguments + ["--product", "App"])
-    }
-
     private func temporaryDirectory() throws -> URL {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)

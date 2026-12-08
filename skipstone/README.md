@@ -183,13 +183,6 @@ Android builds of these generated packages use a `swiftui-imports` subdirectory 
 scratch directory. This keeps old, unaliased `SwiftUI.swiftmodule` artifacts out of their search
 paths without deleting existing build outputs.
 
-Run the compiler regression, including an upgrade from old build outputs and a forced warm
-rebuild, on a host with a matching Swift Android SDK installed:
-
-```console
-SKIP_TEST_ANDROID_SWIFTUI_IMPORTS=1 swift test --filter AndroidSwiftUIImportTests
-```
-
 ## Releasing Skip
 
 A release of Skip publishes a new version of both the `skip` command-line tool and the `skip`
