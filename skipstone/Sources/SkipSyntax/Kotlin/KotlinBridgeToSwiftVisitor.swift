@@ -166,7 +166,8 @@ final class KotlinBridgeToSwiftVisitor {
         guard let bridgable = variableDeclaration.checkBridgable(direction: .toSwift, options: options, translator: translator) else {
             return false
         }
-        guard !addConstantDefinition(for: variableDeclaration, type: bridgable.type, modifiers: variableDeclaration.modifiers, to: &swiftDefinitions) else {
+        let apiFlags = extensionMemberAPIFlags(variableDeclaration.apiFlags, extends: variableDeclaration.extends?.0) { $0.variables.contains { $0.name == (variableDeclaration.preEscapedPropertyName ?? variableDeclaration.propertyName) && $0.isStatic == variableDeclaration.isStatic && $0.apiFlags?.options.contains(.mainActor) == true } }
+        guard !addConstantDefinition(for: variableDeclaration, type: bridgable.type, modifiers: variableDeclaration.modifiers, attributes: variableDeclaration.attributes, apiFlags: apiFlags, to: &swiftDefinitions) else {
             return false
         }
         let bridgableExtends: (Bridgable, Generics)?
@@ -185,17 +186,17 @@ final class KotlinBridgeToSwiftVisitor {
         let propertyName = variableDeclaration.preEscapedPropertyName ?? variableDeclaration.propertyName
         let swift: [String]
         if variableDeclaration.isAppendAsFunction {
-            let functionType: TypeSignature = .function([], bridgable.type, variableDeclaration.apiFlags, variableDeclaration.attributes)
+            let functionType: TypeSignature = .function([], bridgable.type, apiFlags, variableDeclaration.attributes)
             let functionBridgable = FunctionBridgable(parameters: [], return: bridgable)
             let methodIdentifier = "Java_" + propertyName + "_methodID"
-            let definitionSwift = Self.swift(forFunctionWithName: propertyName, type: functionType, generics: Generics(), parameterValues: [], disambiguatingParameterCount: 0, isDeclaredByVariable: true, bridgable: functionBridgable, extends: bridgableExtends, options: options, codebaseInfo: codebaseInfo, modifiers: variableDeclaration.modifiers, attributes: variableDeclaration.attributes, apiFlags: variableDeclaration.apiFlags, targetIdentifier: globalsClassRef.identifier, methodIdentifier: methodIdentifier)
-            let javaSwift = Self.swiftJavaDeclarations(forFunctionWithName: propertyName, type: functionType, disambiguatingParameterCount: 0, bridgable: functionBridgable, extends: bridgableExtends, options: options, modifiers: variableDeclaration.modifiers, apiFlags: variableDeclaration.apiFlags, classIdentifier: globalsClassRef.identifier, methodIdentifier: methodIdentifier)
+            let definitionSwift = Self.swift(forFunctionWithName: propertyName, type: functionType, generics: Generics(), parameterValues: [], disambiguatingParameterCount: 0, isDeclaredByVariable: true, bridgable: functionBridgable, extends: bridgableExtends, options: options, codebaseInfo: codebaseInfo, modifiers: variableDeclaration.modifiers, attributes: variableDeclaration.attributes, apiFlags: apiFlags, targetIdentifier: globalsClassRef.identifier, methodIdentifier: methodIdentifier)
+            let javaSwift = Self.swiftJavaDeclarations(forFunctionWithName: propertyName, type: functionType, disambiguatingParameterCount: 0, bridgable: functionBridgable, extends: bridgableExtends, options: options, modifiers: variableDeclaration.modifiers, apiFlags: apiFlags, classIdentifier: globalsClassRef.identifier, methodIdentifier: methodIdentifier)
             swift = definitionSwift + javaSwift
         } else {
             let getMethodIdentifier = "Java_get_" + propertyName + "_methodID"
             let setMethodIdentifier = "Java_set_" + propertyName + "_methodID"
-            let definitionSwift = Self.swift(forVariableWithName: propertyName, bridgable: bridgable, extends: bridgableExtends, options: options, modifiers: variableDeclaration.modifiers, attributes: variableDeclaration.attributes, apiFlags: variableDeclaration.apiFlags, targetIdentifier: globalsClassRef.identifier, getMethodIdentifier: getMethodIdentifier, setMethodIdentifier: setMethodIdentifier)
-            let javaSwift = Self.swiftJavaDeclarations(forVariableWithName: propertyName, bridgable: bridgable, extends: bridgableExtends, options: options, modifiers: variableDeclaration.modifiers, apiFlags: variableDeclaration.apiFlags, classIdentifier: globalsClassRef.identifier, getMethodIdentifier: getMethodIdentifier, setMethodIdentifier: setMethodIdentifier)
+            let definitionSwift = Self.swift(forVariableWithName: propertyName, bridgable: bridgable, extends: bridgableExtends, options: options, modifiers: variableDeclaration.modifiers, attributes: variableDeclaration.attributes, apiFlags: apiFlags, targetIdentifier: globalsClassRef.identifier, getMethodIdentifier: getMethodIdentifier, setMethodIdentifier: setMethodIdentifier)
+            let javaSwift = Self.swiftJavaDeclarations(forVariableWithName: propertyName, bridgable: bridgable, extends: bridgableExtends, options: options, modifiers: variableDeclaration.modifiers, apiFlags: apiFlags, classIdentifier: globalsClassRef.identifier, getMethodIdentifier: getMethodIdentifier, setMethodIdentifier: setMethodIdentifier)
             swift = definitionSwift + javaSwift
         }
         swiftDefinitions.append(SwiftDefinition(statement: variableDeclaration, swift: swift))
@@ -203,12 +204,29 @@ final class KotlinBridgeToSwiftVisitor {
         return true
     }
 
+    /// Add the `@MainActor` flag to an extension member of an unbridged type when its extension is main actor-isolated.
+    ///
+    /// The member is translated to a Kotlin extension function that does not have its extension's attributes, so we
+    /// consult the codebase info for the extension.
+    private func extensionMemberAPIFlags(_ apiFlags: APIFlags, extends: TypeSignature?, isMainActorMember: (CodebaseInfo.TypeInfo) -> Bool) -> APIFlags {
+        guard let extends, !apiFlags.options.contains(.mainActor) else {
+            return apiFlags
+        }
+        let extensionInfos = codebaseInfo.typeInfos(forNamed: extends).filter { $0.declarationType == .extensionDeclaration }
+        guard extensionInfos.contains(where: isMainActorMember) else {
+            return apiFlags
+        }
+        var apiFlags = apiFlags
+        apiFlags.options.insert(.mainActor)
+        return apiFlags
+    }
+
     @discardableResult private func update(member variableDeclaration: KotlinVariableDeclaration, info: CodebaseInfo.VariableInfo?, in parentStatement: KotlinStatement, swiftDefinitions: inout [SwiftDefinition]) -> Bool {
         guard let bridgable = variableDeclaration.checkBridgable(direction: .toSwift, options: options, translator: translator) else {
             return false
         }
         let modifiers = info?.modifiers ?? variableDeclaration.modifiers
-        guard !addConstantDefinition(for: variableDeclaration, type: bridgable.type, modifiers: modifiers, to: &swiftDefinitions) else {
+        guard !addConstantDefinition(for: variableDeclaration, type: bridgable.type, modifiers: modifiers, attributes: info?.attributes ?? variableDeclaration.attributes, apiFlags: info?.apiFlags ?? variableDeclaration.apiFlags, to: &swiftDefinitions) else {
             return false
         }
         if let annotation = variableDeclaration.preventJVMNameManglingAnnotation(isMember: true) {
@@ -256,7 +274,7 @@ final class KotlinBridgeToSwiftVisitor {
         if inType == .protocolDeclaration {
             modifiers.visibility = .default
         }
-        let modifierString = modifiers.swift(isNoOverride: attributes.contains(directive: KotlinDirective.nooverride), suffix: " ")
+        let modifierString = mainActorString(modifiers: modifiers, attributes: attributes, apiFlags: apiFlags) + modifiers.swift(isNoOverride: attributes.contains(directive: KotlinDirective.nooverride), suffix: " ")
         let optionsString = options.jconvertibleOptions
         let hasSetter = apiFlags.options.contains(.writeable) && (modifiers.setVisibility == .default || modifiers.setVisibility >= .public)
         var indentation: Indentation = 0
@@ -394,7 +412,7 @@ final class KotlinBridgeToSwiftVisitor {
         return "Java_peer = try! JObject(Java_peer.call(method: Self.Java_scopy_methodID, options: \(options.jconvertibleOptions), args: []))"
     }
 
-    private func addConstantDefinition(for variableDeclaration: KotlinVariableDeclaration, type: TypeSignature, modifiers: Modifiers, to swiftDefinitions: inout [SwiftDefinition]) -> Bool {
+    private func addConstantDefinition(for variableDeclaration: KotlinVariableDeclaration, type: TypeSignature, modifiers: Modifiers, attributes: Attributes, apiFlags: APIFlags, to swiftDefinitions: inout [SwiftDefinition]) -> Bool {
         guard variableDeclaration.isLet, let value = variableDeclaration.value else {
             return false
         }
@@ -423,7 +441,7 @@ final class KotlinBridgeToSwiftVisitor {
             return false
         }
         let propertyName = variableDeclaration.preEscapedPropertyName ?? variableDeclaration.propertyName
-        let modifierString = modifiers.swift(suffix: " ")
+        let modifierString = Self.mainActorString(modifiers: modifiers, attributes: attributes, apiFlags: apiFlags) + modifiers.swift(suffix: " ")
         let swift = "\(modifierString)let \(propertyName.addingBacktickEscapingIfNeeded)\(assignment)"
         swiftDefinitions.append(SwiftDefinition(statement: variableDeclaration, swift: [swift]))
         return true
@@ -459,6 +477,38 @@ final class KotlinBridgeToSwiftVisitor {
         }
     }
 
+    /// Whether the given type is main actor-isolated, either explicitly or by inheritance.
+    private static func isMainActorType(_ signature: TypeSignature, codebaseInfo: CodebaseInfo.Context) -> Bool {
+        return codebaseInfo.primaryTypeInfo(forNamed: signature)?.apiFlags?.options.contains(.mainActor) == true
+    }
+
+    /// The `@MainActor ` prefix for a generated member or global, if any.
+    ///
+    /// This is redundant but harmless for members of a main actor-isolated type.
+    private static func mainActorString(modifiers: Modifiers, attributes: Attributes, apiFlags: APIFlags) -> String {
+        if attributes.contains(.mainActor) {
+            return "@MainActor "
+        }
+        // An unannotated override inherits the isolation of the generated declaration it overrides, which may be nonisolated
+        guard !modifiers.isNonisolated, !modifiers.isOverride else {
+            return ""
+        }
+        return apiFlags.options.contains(.mainActor) ? "@MainActor " : ""
+    }
+
+    /// Modifiers for a generated witness of a nonisolated protocol requirement in a main actor-isolated type.
+    ///
+    /// Generated implementations only use the nonisolated Java peer, so they can always be nonisolated. This
+    /// applies to `==`, `hash(into:)`, and `<`, as well as to requirements a main actor-isolated protocol inherits
+    /// from a protocol that is not main actor-isolated.
+    private static func witnessModifiers(_ modifiers: Modifiers, isNonisolated: Bool) -> Modifiers {
+        var modifiers = modifiers
+        if isNonisolated {
+            modifiers.isNonisolated = true
+        }
+        return modifiers
+    }
+
     static func appendCallbackFunction(for variableDeclaration: KotlinVariableDeclaration, bridgable: Bridgable, modifiers: Modifiers) {
         guard variableDeclaration.apiFlags.options.contains(.async) else {
             return
@@ -488,6 +538,7 @@ final class KotlinBridgeToSwiftVisitor {
         guard let bridgable = functionDeclaration.checkBridgable(direction: .toSwift, options: options, translator: translator) else {
             return false
         }
+        let apiFlags = extensionMemberAPIFlags(functionDeclaration.apiFlags, extends: functionDeclaration.extends?.0) { $0.functions.contains { $0.name == (functionDeclaration.preEscapedName ?? functionDeclaration.name) && $0.isStatic == functionDeclaration.isStatic && $0.signature.isSameFunctionType(as: functionDeclaration.functionType) && $0.apiFlags?.options.contains(.mainActor) == true } }
         let bridgableExtends: (Bridgable, Generics)?
         if let extends = functionDeclaration.extends {
             guard let bridgableExtendsType = extends.0.checkBridgable(direction: .toSwift, options: options, generics: extends.1, codebaseInfo: codebaseInfo) else {
@@ -506,7 +557,7 @@ final class KotlinBridgeToSwiftVisitor {
         let modifiers = functionDeclaration.modifiers
         let parameterValues = functionDeclaration.parameters.map(\.defaultValueSwift)
         let methodIdentifier = "Java_\(functionDeclaration.name)_\(uniquifier)_methodID"
-        let definitionSwift = Self.swift(forFunctionWithName: name, type: type, generics: functionDeclaration.generics, parameterValues: parameterValues, disambiguatingParameterCount: functionDeclaration.disambiguatingParameterCount, bridgable: bridgable, extends: bridgableExtends, options: options, codebaseInfo: codebaseInfo, modifiers: modifiers, attributes: functionDeclaration.attributes, apiFlags: functionDeclaration.apiFlags, targetIdentifier: globalsClassRef.identifier, methodIdentifier: methodIdentifier)
+        let definitionSwift = Self.swift(forFunctionWithName: name, type: type, generics: functionDeclaration.generics, parameterValues: parameterValues, disambiguatingParameterCount: functionDeclaration.disambiguatingParameterCount, bridgable: bridgable, extends: bridgableExtends, options: options, codebaseInfo: codebaseInfo, modifiers: modifiers, attributes: functionDeclaration.attributes, apiFlags: apiFlags, targetIdentifier: globalsClassRef.identifier, methodIdentifier: methodIdentifier)
         let javaSwift = Self.swiftJavaDeclarations(forFunctionWithName: name, type: type, disambiguatingParameterCount: functionDeclaration.disambiguatingParameterCount, bridgable: bridgable, extends: bridgableExtends, options: options, modifiers: modifiers, apiFlags: functionDeclaration.apiFlags, classIdentifier: globalsClassRef.identifier, methodIdentifier: methodIdentifier)
         swiftDefinitions.append(SwiftDefinition(statement: functionDeclaration, swift: definitionSwift + javaSwift))
         Self.appendCallbackFunction(for: functionDeclaration, bridgable: bridgable, modifiers: functionDeclaration.modifiers)
@@ -572,7 +623,7 @@ final class KotlinBridgeToSwiftVisitor {
         if inType == .protocolDeclaration {
             modifiers.visibility = .default
         }
-        let modifierString = modifiers.swift(isNoOverride: attributes.contains(directive: KotlinDirective.nooverride), suffix: " ")
+        let modifierString = mainActorString(modifiers: modifiers, attributes: attributes, apiFlags: apiFlags) + modifiers.swift(isNoOverride: attributes.contains(directive: KotlinDirective.nooverride), suffix: " ")
 
         let parameterString = type.parameters.enumerated()
             .filter { index, _ in
@@ -883,7 +934,7 @@ final class KotlinBridgeToSwiftVisitor {
     }
 
     private func updateEqualsDeclaration(_ functionDeclaration: KotlinFunctionDeclaration, in classDeclaration: KotlinClassDeclaration, info: CodebaseInfo.FunctionInfo?, swiftDefinitions: inout [SwiftDefinition]) {
-        let modifiers = info?.modifiers ?? functionDeclaration.modifiers
+        let modifiers = Self.witnessModifiers(info?.modifiers ?? functionDeclaration.modifiers, isNonisolated: Self.isMainActorType(classDeclaration.signature, codebaseInfo: codebaseInfo))
         let swift = Self.swift(forEqualsFunctionIn: classDeclaration.signature, options: options, modifiers: modifiers)
         swiftDefinitions.append(SwiftDefinition(statement: functionDeclaration, swift: swift))
     }
@@ -904,7 +955,7 @@ final class KotlinBridgeToSwiftVisitor {
     }
 
     private func updateHashDeclaration(_ functionDeclaration: KotlinFunctionDeclaration, in classDeclaration: KotlinClassDeclaration, info: CodebaseInfo.FunctionInfo?, swiftDefinitions: inout [SwiftDefinition]) {
-        let modifiers = info?.modifiers ?? functionDeclaration.modifiers
+        let modifiers = Self.witnessModifiers(info?.modifiers ?? functionDeclaration.modifiers, isNonisolated: Self.isMainActorType(classDeclaration.signature, codebaseInfo: codebaseInfo))
         let swift = Self.swift(forHashFunctionIn: classDeclaration.signature, options: options, modifiers: modifiers)
         swiftDefinitions.append(SwiftDefinition(statement: functionDeclaration, swift: swift))
     }
@@ -923,7 +974,7 @@ final class KotlinBridgeToSwiftVisitor {
     }
 
     private func updateLessThanDeclaration(_ functionDeclaration: KotlinFunctionDeclaration, in classDeclaration: KotlinClassDeclaration, info: CodebaseInfo.FunctionInfo?, swiftDefinitions: inout [SwiftDefinition]) {
-        let modifiers = info?.modifiers ?? functionDeclaration.modifiers
+        let modifiers = Self.witnessModifiers(info?.modifiers ?? functionDeclaration.modifiers, isNonisolated: Self.isMainActorType(classDeclaration.signature, codebaseInfo: codebaseInfo))
         let swift = Self.swift(forLessThanDeclarationIn: classDeclaration.signature, options: options, modifiers: modifiers)
         swiftDefinitions.append(SwiftDefinition(statement: functionDeclaration, swift: swift))
     }
@@ -1025,7 +1076,17 @@ final class KotlinBridgeToSwiftVisitor {
                 guard !functionDeclaration.isEncode && !functionDeclaration.isDecodableConstructor else {
                     continue
                 }
-                let info = typeInfos.flatMap({ $0.functions }).first(where: { (($0.declarationType == .initDeclaration && functionDeclaration.type == .constructorDeclaration) || $0.name == (functionDeclaration.preEscapedName ?? functionDeclaration.name)) && $0.signature == functionDeclaration.functionType && $0.modifiers.visibility >= .fileprivate })
+                let info = typeInfos.flatMap({ $0.functions }).first(where: { (info: CodebaseInfo.FunctionInfo) -> Bool in
+                    let isInit = info.declarationType == .initDeclaration
+                    guard (isInit && functionDeclaration.type == .constructorDeclaration) || info.name == (functionDeclaration.preEscapedName ?? functionDeclaration.name) else {
+                        return false
+                    }
+                    // Kotlin represents some initializers, such as those of enums, as static functions
+                    guard isInit || info.isStatic == functionDeclaration.isStatic else {
+                        return false
+                    }
+                    return info.signature.isSameFunctionType(as: functionDeclaration.functionType) && info.modifiers.visibility >= .fileprivate
+                })
                 if functionDeclaration.isEqualImplementation {
                     hasEqualsDefinition = true
                     updateEqualsDeclaration(functionDeclaration, in: classDeclaration, info: info, swiftDefinitions: &memberDefinitions)
@@ -1050,6 +1111,9 @@ final class KotlinBridgeToSwiftVisitor {
         let isEmptyEnum = isEnum && enumCases.isEmpty
         let isStruct = classDeclaration.declarationType == .structDeclaration
         let isActor = classDeclaration.declarationType == .actorDeclaration
+        let isMainActor = !isActor && primaryTypeInfo.apiFlags?.options.contains(.mainActor) == true
+        // Preserve an explicit opt-out of isolation that would otherwise be inferred from a conformance
+        let mainActorString = isMainActor ? "@MainActor " : primaryTypeInfo.modifiers.isNonisolated ? "nonisolated " : ""
         let visibilityString = primaryTypeInfo.modifiers.visibility.swift(suffix: " ")
         let modifiersString = primaryTypeInfo.declarationType == .classDeclaration && primaryTypeInfo.modifiers.isFinal ? "final " : ""
         let optionsString = options.jconvertibleOptions
@@ -1071,7 +1135,7 @@ final class KotlinBridgeToSwiftVisitor {
             inheritsString = ": " + inheritsString
         }
         var swift: [String] = []
-        swift.append("\(visibilityString)\(modifiersString)\(isEnum ? "enum" : isStruct ? "struct" : isActor ? "actor" : "class") \(classDeclaration.name)\(classDeclaration.generics.swiftParametersString)\(inheritsString)\(whereString) {")
+        swift.append("\(mainActorString)\(visibilityString)\(modifiersString)\(isEnum ? "enum" : isStruct ? "struct" : isActor ? "actor" : "class") \(classDeclaration.name)\(classDeclaration.generics.swiftParametersString)\(inheritsString)\(whereString) {")
 
         let finalMemberVisibility = min(primaryTypeInfo.modifiers.visibility, .public)
         let finalMemberVisibilityString = finalMemberVisibility.swift(suffix: " ")
@@ -1140,14 +1204,14 @@ final class KotlinBridgeToSwiftVisitor {
         }
         if inherits.contains(where: { $0.isHashable }) {
             if !hasEqualsDefinition {
-                swift.append(1, Self.swift(forEqualsFunctionIn: classDeclaration.signature, options: options, modifiers: Modifiers(visibility: classDeclaration.modifiers.visibility, isStatic: true)))
+                swift.append(1, Self.swift(forEqualsFunctionIn: classDeclaration.signature, options: options, modifiers: Modifiers(visibility: classDeclaration.modifiers.visibility, isStatic: true, isNonisolated: isMainActor)))
             }
             if !hasHashDefinition {
-                swift.append(1, Self.swift(forHashFunctionIn: classDeclaration.signature, options: options, modifiers: Modifiers(visibility: classDeclaration.modifiers.visibility)))
+                swift.append(1, Self.swift(forHashFunctionIn: classDeclaration.signature, options: options, modifiers: Modifiers(visibility: classDeclaration.modifiers.visibility, isNonisolated: isMainActor)))
             }
         } else if inherits.contains(where: { $0.isEquatable }) {
             if !hasEqualsDefinition {
-                swift.append(1, Self.swift(forEqualsFunctionIn: classDeclaration.signature, options: options, modifiers: Modifiers(visibility: classDeclaration.modifiers.visibility, isStatic: true)))
+                swift.append(1, Self.swift(forEqualsFunctionIn: classDeclaration.signature, options: options, modifiers: Modifiers(visibility: classDeclaration.modifiers.visibility, isStatic: true, isNonisolated: isMainActor)))
             }
         }
         if !isEmptyEnum {
@@ -1459,8 +1523,10 @@ final class KotlinBridgeToSwiftVisitor {
         }
         let inheritsString = inherits.isEmpty ? "" : ": " + inherits.map { $0.description }.joined(separator: ", ")
 
+        // Preserve an explicit opt-out of isolation that would otherwise be inferred from an inherited protocol
+        let mainActorString = primaryTypeInfo.apiFlags?.options.contains(.mainActor) == true ? "@MainActor " : primaryTypeInfo.modifiers.isNonisolated ? "nonisolated " : ""
         var swift: [String] = []
-        swift.append("\(visibilityString)protocol \(interfaceDeclaration.name)\(inheritsString) {")
+        swift.append("\(mainActorString)\(visibilityString)protocol \(interfaceDeclaration.name)\(inheritsString) {")
 
         for entry in interfaceDeclaration.generics.entries {
             swift.append(1, "associatedtype \(entry.name)\(entry.swiftWhereString)")
@@ -1480,7 +1546,7 @@ final class KotlinBridgeToSwiftVisitor {
                 guard isBridging(attributes: functionDeclaration.attributes, visibility: interfaceDeclaration.modifiers.visibility, bridgeMemberVisibility: bridgeMemberVisibility, autoBridge: syntaxTree.autoBridge) else {
                     continue
                 }
-                let info = primaryTypeInfo.functions.first(where: { $0.name == (functionDeclaration.preEscapedName ?? functionDeclaration.name) && $0.signature == functionDeclaration.functionType && $0.modifiers.visibility >= .fileprivate })
+                let info = primaryTypeInfo.functions.first(where: { $0.name == (functionDeclaration.preEscapedName ?? functionDeclaration.name) && $0.isStatic == functionDeclaration.isStatic && $0.signature.isSameFunctionType(as: functionDeclaration.functionType) && $0.modifiers.visibility >= .fileprivate })
                 if update(member: functionDeclaration, info: info, uniquifier: functionCount, in: interfaceDeclaration, swiftDefinitions: &memberDefinitions) {
                     functionCount += 1
                 }
@@ -1507,10 +1573,11 @@ final class KotlinBridgeToSwiftVisitor {
         let protocolVisibility = min(primaryTypeInfo.modifiers.visibility, .public)
         let protocolSignatures = codebaseInfo.global.protocolSignatures(forNamed: type).dropFirst()
         let bridgeImpl = type.protocolBridgeImpl
+        let isMainActor = primaryTypeInfo.apiFlags?.options.contains(.mainActor) == true
 
         var swift: [String] = []
         let visibilityString = protocolVisibility.swift(suffix: " ")
-        swift.append("\(visibilityString)final class \(bridgeImpl): \(type.withGenerics([])), BridgedFromKotlin {")
+        swift.append("\(isMainActor ? "@MainActor " : "")\(visibilityString)final class \(bridgeImpl): \(type.withGenerics([])), BridgedFromKotlin {")
 
         let classRef = JavaClassRef(for: type, packageName: packageName)
         swift.append(1, classRef.declaration())
@@ -1520,23 +1587,23 @@ final class KotlinBridgeToSwiftVisitor {
         swift.append(1, "}")
 
         var functionCount = 0
-        swift.append(1, self.swift(forProtocolBridgeImplMembers: primaryTypeInfo, visibility: protocolVisibility, options: options, codebaseInfo: codebaseInfo, autoBridge: autoBridge, functionCount: &functionCount))
+        swift.append(1, self.swift(forProtocolBridgeImplMembers: primaryTypeInfo, visibility: protocolVisibility, inMainActorType: isMainActor, options: options, codebaseInfo: codebaseInfo, autoBridge: autoBridge, functionCount: &functionCount))
         var seenProtocolSignatures: Set<TypeSignature> = []
         for protocolSignature in protocolSignatures {
             guard seenProtocolSignatures.insert(protocolSignature).inserted else {
                 continue
             }
             if protocolSignature.isEquatable {
-                swift.append(1, self.swift(forEqualsFunctionIn: bridgeImpl, options: options, modifiers: Modifiers(visibility: protocolVisibility, isStatic: true)))
+                swift.append(1, self.swift(forEqualsFunctionIn: bridgeImpl, options: options, modifiers: Modifiers(visibility: protocolVisibility, isStatic: true, isNonisolated: isMainActor)))
             } else if protocolSignature.isHashable {
-                swift.append(1, self.swift(forHashFunctionIn: bridgeImpl, options: options, modifiers: Modifiers(visibility: protocolVisibility)))
+                swift.append(1, self.swift(forHashFunctionIn: bridgeImpl, options: options, modifiers: Modifiers(visibility: protocolVisibility, isNonisolated: isMainActor)))
             } else if protocolSignature.isComparable {
-                swift.append(1, self.swift(forLessThanDeclarationIn: bridgeImpl, options: options, modifiers: Modifiers(visibility: protocolVisibility, isStatic: true)))
+                swift.append(1, self.swift(forLessThanDeclarationIn: bridgeImpl, options: options, modifiers: Modifiers(visibility: protocolVisibility, isStatic: true, isNonisolated: isMainActor)))
             } else if let protocolInfo = codebaseInfo.primaryTypeInfo(forNamed: protocolSignature) {
                 guard isBridging(attributes: protocolInfo.attributes, visibility: protocolInfo.modifiers.visibility, bridgeMemberVisibility: nil, autoBridge: autoBridge) else {
                     continue
                 }
-                swift.append(1, self.swift(forProtocolBridgeImplMembers: protocolInfo, visibility: protocolVisibility, options: options, codebaseInfo: codebaseInfo, autoBridge: autoBridge, functionCount: &functionCount))
+                swift.append(1, self.swift(forProtocolBridgeImplMembers: protocolInfo, visibility: protocolVisibility, inMainActorType: isMainActor, options: options, codebaseInfo: codebaseInfo, autoBridge: autoBridge, functionCount: &functionCount))
             }
         }
         swift.append(1, swiftForJConvertibleContract(in: .protocolDeclaration, visibility: protocolVisibility))
@@ -1544,13 +1611,13 @@ final class KotlinBridgeToSwiftVisitor {
         return SwiftDefinition(statement: statement, swift: swift)
     }
 
-    private static func swift(forProtocolBridgeImplMembers info: CodebaseInfo.TypeInfo, visibility: Modifiers.Visibility, options: KotlinBridgeOptions, codebaseInfo: CodebaseInfo.Context, autoBridge: AutoBridge, functionCount: inout Int) -> [String] {
+    private static func swift(forProtocolBridgeImplMembers info: CodebaseInfo.TypeInfo, visibility: Modifiers.Visibility, inMainActorType: Bool, options: KotlinBridgeOptions, codebaseInfo: CodebaseInfo.Context, autoBridge: AutoBridge, functionCount: inout Int) -> [String] {
         var swift: [String] = []
         for variableInfo in info.variables {
-            swift += self.swift(forProtocolBridgeImplVariable: variableInfo, in: info, visibility: visibility, options: options, codebaseInfo: codebaseInfo, autoBridge: autoBridge)
+            swift += self.swift(forProtocolBridgeImplVariable: variableInfo, in: info, visibility: visibility, inMainActorType: inMainActorType, options: options, codebaseInfo: codebaseInfo, autoBridge: autoBridge)
         }
         for functionInfo in info.functions {
-            let functionSwift = self.swift(forProtocolBridgeImplFunction: functionInfo, in: info, visibility: visibility, options: options, codebaseInfo: codebaseInfo, autoBridge: autoBridge, uniquifier: functionCount)
+            let functionSwift = self.swift(forProtocolBridgeImplFunction: functionInfo, in: info, visibility: visibility, inMainActorType: inMainActorType, options: options, codebaseInfo: codebaseInfo, autoBridge: autoBridge, uniquifier: functionCount)
             if !functionSwift.isEmpty {
                 swift += functionSwift
                 functionCount += 1
@@ -1559,7 +1626,7 @@ final class KotlinBridgeToSwiftVisitor {
         return swift
     }
 
-    private static func swift(forProtocolBridgeImplVariable variableInfo: CodebaseInfo.VariableInfo, in info: CodebaseInfo.TypeInfo, visibility: Modifiers.Visibility, options: KotlinBridgeOptions, codebaseInfo: CodebaseInfo.Context, autoBridge: AutoBridge) -> [String] {
+    private static func swift(forProtocolBridgeImplVariable variableInfo: CodebaseInfo.VariableInfo, in info: CodebaseInfo.TypeInfo, visibility: Modifiers.Visibility, inMainActorType: Bool, options: KotlinBridgeOptions, codebaseInfo: CodebaseInfo.Context, autoBridge: AutoBridge) -> [String] {
         let bridgeMembersVisibility = info.attributes.isBridgeMembers ? info.modifiers.visibility : nil
         guard isBridging(attributes: variableInfo.attributes, visibility: visibility, bridgeMemberVisibility: bridgeMembersVisibility, autoBridge: autoBridge) else {
             return []
@@ -1568,12 +1635,13 @@ final class KotlinBridgeToSwiftVisitor {
             return []
         }
         let inSignature = info.signature.protocolBridgeImpl
-        var modifiers = variableInfo.modifiers
+        let apiFlags = variableInfo.apiFlags ?? APIFlags()
+        var modifiers = witnessModifiers(variableInfo.modifiers, isNonisolated: inMainActorType && !apiFlags.options.contains(.mainActor))
         modifiers.visibility = visibility
-        return self.swift(forMemberVariableWithName: variableInfo.name, isAppendAsFunction: false, inType: .classDeclaration, inSignature: inSignature, bridgable: bridgable, options: options, codebaseInfo: codebaseInfo, modifiers: modifiers, attributes: variableInfo.attributes, apiFlags: variableInfo.apiFlags ?? APIFlags())
+        return self.swift(forMemberVariableWithName: variableInfo.name, isAppendAsFunction: false, inType: .classDeclaration, inSignature: inSignature, bridgable: bridgable, options: options, codebaseInfo: codebaseInfo, modifiers: modifiers, attributes: variableInfo.attributes, apiFlags: apiFlags)
     }
 
-    private static func swift(forProtocolBridgeImplFunction functionInfo: CodebaseInfo.FunctionInfo, in info: CodebaseInfo.TypeInfo, visibility: Modifiers.Visibility, options: KotlinBridgeOptions, codebaseInfo: CodebaseInfo.Context, autoBridge: AutoBridge, uniquifier: Int) -> [String] {
+    private static func swift(forProtocolBridgeImplFunction functionInfo: CodebaseInfo.FunctionInfo, in info: CodebaseInfo.TypeInfo, visibility: Modifiers.Visibility, inMainActorType: Bool, options: KotlinBridgeOptions, codebaseInfo: CodebaseInfo.Context, autoBridge: AutoBridge, uniquifier: Int) -> [String] {
         let bridgeMembersVisibility = info.attributes.isBridgeMembers ? info.modifiers.visibility : nil
         guard isBridging(attributes: functionInfo.attributes, visibility: visibility, bridgeMemberVisibility: bridgeMembersVisibility, autoBridge: autoBridge) else {
             return []
@@ -1582,9 +1650,10 @@ final class KotlinBridgeToSwiftVisitor {
             return []
         }
         let inSignature = info.signature.protocolBridgeImpl
-        var modifiers = functionInfo.modifiers
+        let apiFlags = functionInfo.apiFlags ?? APIFlags()
+        var modifiers = witnessModifiers(functionInfo.modifiers, isNonisolated: inMainActorType && !apiFlags.options.contains(.mainActor))
         modifiers.visibility = visibility
-        return self.swift(forMemberFunctionWithName: functionInfo.name, type: functionInfo.signature, generics: functionInfo.generics, parameterValues: nil, uniquifier: uniquifier, disambiguatingParameterCount: 0, isConstructor: false, isFactory: false, inType: .classDeclaration, inSignature: inSignature, isBridgedSubclass: false, bridgable: bridgable, options: options, codebaseInfo: codebaseInfo, modifiers: modifiers, attributes: functionInfo.attributes, apiFlags: functionInfo.apiFlags ?? APIFlags())
+        return self.swift(forMemberFunctionWithName: functionInfo.name, type: functionInfo.signature, generics: functionInfo.generics, parameterValues: nil, uniquifier: uniquifier, disambiguatingParameterCount: 0, isConstructor: false, isFactory: false, inType: .classDeclaration, inSignature: inSignature, isBridgedSubclass: false, bridgable: bridgable, options: options, codebaseInfo: codebaseInfo, modifiers: modifiers, attributes: functionInfo.attributes, apiFlags: apiFlags)
     }
 
     private static func protocolExtensionDefinition(forProtocol type: TypeSignature, inPackage packageName: String?, options: KotlinBridgeOptions, autoBridge: AutoBridge, codebaseInfo: CodebaseInfo.Context) -> SwiftDefinition? {
@@ -1599,7 +1668,9 @@ final class KotlinBridgeToSwiftVisitor {
         swift.append("extension \(type.withGenerics([])) {")
         let classRef = JavaClassRef(for: type, packageName: packageName)
         swift.append(1, classRef.declaration(declarationType: .extensionDeclaration))
-        swift.append(1, "private var Java_peer: JavaObjectPointer { (self as! JConvertible).toJavaObject(options: [])! }")
+        // Keep the peer accessible from nonisolated members of a main actor-isolated protocol's extension
+        let peerIsolationString = isMainActorType(type, codebaseInfo: codebaseInfo) ? "nonisolated " : ""
+        swift.append(1, "\(peerIsolationString)private var Java_peer: JavaObjectPointer { (self as! JConvertible).toJavaObject(options: [])! }")
 
         var variableCount = 0
         for extensionInfo in extensionInfos {
@@ -1691,8 +1762,14 @@ private extension TypeSignature {
             return types.allSatisfy { $0.isKnownSendableForBridge(codebaseInfo: codebaseInfo) }
         case .member, .module, .named:
             let typeInfos = codebaseInfo.typeInfos(forNamed: self)
-            guard let primary = typeInfos.first(where: { $0.declarationType != .extensionDeclaration }),
-                primary.attributes.isBridgeToKotlin else {
+            guard let primary = typeInfos.first(where: { $0.declarationType != .extensionDeclaration }) else {
+                return false
+            }
+            // A main actor-isolated type and its generated projection are implicitly Sendable
+            if primary.declarationType != .protocolDeclaration && primary.apiFlags?.options.contains(.mainActor) == true {
+                return true
+            }
+            guard primary.attributes.isBridgeToKotlin else {
                 // A generated projection need not have the source type's conformances.
                 return false
             }

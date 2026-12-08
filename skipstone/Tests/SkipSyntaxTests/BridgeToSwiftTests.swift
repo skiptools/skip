@@ -1475,7 +1475,7 @@ final class BridgeToSwiftTests: XCTestCase {
         }
         """, swiftBridgeSupport: """
         private let Java_SourceKt = try! JClass(name: "SourceKt")
-        public func f(i p_0: Int) async -> Int {
+        @MainActor public func f(i p_0: Int) async -> Int {
             return await withCheckedContinuation { f_continuation in
                 let f_return_callback: @Sendable (Int) -> Void = { f_return in
                     let f_return_value = f_return
@@ -1489,6 +1489,1151 @@ final class BridgeToSwiftTests: XCTestCase {
             }
         }
         private let Java_f_0_methodID = Java_SourceKt.getStaticMethodID(name: "callback_f", sig: "(ILkotlin/jvm/functions/Function1;)V")!
+        """, transformers: transformers)
+    }
+
+    func testMainActorClass() async throws {
+        try await check(swift: """
+        #if !SKIP_BRIDGE
+        @MainActor
+        public final class C {
+            public static let shared = C()
+            public var i = 0
+            public init() {
+            }
+            public func f() -> Int {
+                return i
+            }
+            public func g() async {
+            }
+            public func h() async throws -> Int {
+                return i
+            }
+            public static func s() -> Int {
+                return 1
+            }
+            public func make() async throws -> C {
+                return C()
+            }
+            nonisolated public func n() -> Int {
+                return 1
+            }
+        }
+        #endif
+        """, kotlin: """
+        class C: skip.lib.SwiftProjecting {
+            var i = 0
+            constructor() {
+            }
+            fun f(): Int = i
+            suspend fun g(): Unit = Unit
+            fun callback_g(f_return_callback: () -> Unit) {
+                Task {
+                    g()
+                    f_return_callback()
+                }
+            }
+            suspend fun h(): Int = MainActor.run l@{
+                return@l i
+            }
+            fun callback_h(f_return_callback: (Int?, Throwable?) -> Unit): kotlinx.coroutines.Job {
+                val f_job = kotlinx.coroutines.Job()
+                Task {
+                    try {
+                        val f_return = kotlinx.coroutines.withContext(f_job) { h() }
+                        f_return_callback(f_return, null)
+                    } catch(t: Throwable) {
+                        f_return_callback(null, t)
+                    }
+                }
+                return f_job
+            }
+            suspend fun make(): C = MainActor.run l@{
+                return@l C()
+            }
+            fun callback_make(f_return_callback: (C?, Throwable?) -> Unit): kotlinx.coroutines.Job {
+                val f_job = kotlinx.coroutines.Job()
+                Task {
+                    try {
+                        val f_return = kotlinx.coroutines.withContext(f_job) { make() }
+                        f_return_callback(f_return, null)
+                    } catch(t: Throwable) {
+                        f_return_callback(null, t)
+                    }
+                }
+                return f_job
+            }
+            fun n(): Int = 1
+
+            override fun Swift_projection(options: Int): () -> Any = Swift_projectionImpl(options)
+            private external fun Swift_projectionImpl(options: Int): () -> Any
+
+            companion object {
+                val shared = C()
+                fun s(): Int = 1
+            }
+        }
+        """, swiftBridgeSupport: """
+
+        @MainActor public final class C: BridgedFromKotlin, BridgedFinalClass {
+            nonisolated private static let Java_class = try! JClass(name: "C")
+            nonisolated public let Java_peer: JObject
+            nonisolated public required init(Java_ptr: JavaObjectPointer) {
+                Java_peer = JObject(Java_ptr)
+            }
+            nonisolated private static let Java_Companion_class = try! JClass(name: "C$Companion")
+            nonisolated private static let Java_Companion = JObject(Java_class.getStatic(field: Java_class.getStaticFieldID(name: "Companion", sig: "LC$Companion;")!, options: []))
+            nonisolated public static func fromJavaObject(_ obj: JavaObjectPointer?, options: JConvertibleOptions) -> Self {
+                return .init(Java_ptr: obj!)
+            }
+            nonisolated public func toJavaObject(options: JConvertibleOptions) -> JavaObjectPointer? {
+                return Java_peer.safePointer()
+            }
+
+            @MainActor public static var shared: C {
+                get {
+                    return jniContext {
+                        let value_java: JavaObjectPointer = try! Java_Companion.call(method: Java_Companion_get_shared_methodID, options: [], args: [])
+                        return C.fromJavaObject(value_java, options: [])
+                    }
+                }
+            }
+            nonisolated private static let Java_Companion_get_shared_methodID = Java_Companion_class.getMethodID(name: "getShared", sig: "()LC;")!
+
+            @MainActor public var i: Int {
+                get {
+                    return jniContext {
+                        let value_java: Int32 = try! Java_peer.call(method: Self.Java_get_i_methodID, options: [], args: [])
+                        return Int(value_java)
+                    }
+                }
+                set {
+                    jniContext {
+                        let value_java = Int32(newValue).toJavaParameter(options: [])
+                        try! Java_peer.call(method: Self.Java_set_i_methodID, options: [], args: [value_java])
+                    }
+                }
+            }
+            nonisolated private static let Java_get_i_methodID = Java_class.getMethodID(name: "getI", sig: "()I")!
+            nonisolated private static let Java_set_i_methodID = Java_class.getMethodID(name: "setI", sig: "(I)V")!
+
+            @MainActor public init() {
+                Java_peer = jniContext {
+                    let ptr = try! Self.Java_class.create(ctor: Self.Java_constructor_0_methodID, options: [], args: [])
+                    return JObject(ptr)
+                }
+            }
+            nonisolated private static let Java_constructor_0_methodID = Java_class.getMethodID(name: "<init>", sig: "()V")!
+
+            @MainActor public func f() -> Int {
+                return jniContext {
+                    let f_return_java: Int32 = try! Java_peer.call(method: Self.Java_f_1_methodID, options: [], args: [])
+                    return Int(f_return_java)
+                }
+            }
+            nonisolated private static let Java_f_1_methodID = Java_class.getMethodID(name: "f", sig: "()I")!
+
+            @MainActor public func g() async {
+                await withCheckedContinuation { f_continuation in
+                    let f_return_callback: @Sendable () -> Void = {
+                        f_continuation.resume()
+                    }
+                    jniContext {
+                        let f_return_callback_java = SwiftClosure0.javaObject(for: f_return_callback, options: []).toJavaParameter(options: [])
+                        try! Java_peer.call(method: Self.Java_g_2_methodID, options: [], args: [f_return_callback_java])
+                    }
+                }
+            }
+            nonisolated private static let Java_g_2_methodID = Java_class.getMethodID(name: "callback_g", sig: "(Lkotlin/jvm/functions/Function0;)V")!
+
+            @MainActor public func h() async throws -> Int {
+                let f_job = BridgedJob()
+                return try await withTaskCancellationHandler {
+                    try await withCheckedThrowingContinuation { f_continuation in
+                        let f_return_callback: @Sendable (Int?, JavaObjectPointer?) -> Void = { f_return, f_error in
+                            if let f_error {
+                                f_continuation.resume(throwing: f_job.error(f_error, options: []))
+                            } else {
+                                let f_return_value = f_return!
+                                f_continuation.resume(returning: f_return_value)
+                            }
+                        }
+                        jniContext {
+                            let f_return_callback_java = SwiftClosure2.javaObject(for: f_return_callback, options: []).toJavaParameter(options: [])
+                            let f_job_java: JavaObjectPointer = try! Java_peer.call(method: Self.Java_h_3_methodID, options: [], args: [f_return_callback_java])
+                            f_job.attach(f_job_java)
+                        }
+                    }
+                } onCancel: {
+                    f_job.cancel()
+                }
+            }
+            nonisolated private static let Java_h_3_methodID = Java_class.getMethodID(name: "callback_h", sig: "(Lkotlin/jvm/functions/Function2;)Lkotlinx/coroutines/Job;")!
+
+            @MainActor public static func s() -> Int {
+                return jniContext {
+                    let f_return_java: Int32 = try! Java_Companion.call(method: Java_Companion_s_4_methodID, options: [], args: [])
+                    return Int(f_return_java)
+                }
+            }
+            nonisolated private static let Java_Companion_s_4_methodID = Java_Companion_class.getMethodID(name: "s", sig: "()I")!
+
+            @MainActor public func make() async throws -> C {
+                let f_job = BridgedJob()
+                return try await withTaskCancellationHandler {
+                    try await withCheckedThrowingContinuation { f_continuation in
+                        let f_return_callback: @Sendable (C?, JavaObjectPointer?) -> Void = { f_return, f_error in
+                            if let f_error {
+                                f_continuation.resume(throwing: f_job.error(f_error, options: []))
+                            } else {
+                                let f_return_value = f_return!
+                                f_continuation.resume(returning: f_return_value)
+                            }
+                        }
+                        jniContext {
+                            let f_return_callback_java = SwiftClosure2.javaObject(for: f_return_callback, options: []).toJavaParameter(options: [])
+                            let f_job_java: JavaObjectPointer = try! Java_peer.call(method: Self.Java_make_5_methodID, options: [], args: [f_return_callback_java])
+                            f_job.attach(f_job_java)
+                        }
+                    }
+                } onCancel: {
+                    f_job.cancel()
+                }
+            }
+            nonisolated private static let Java_make_5_methodID = Java_class.getMethodID(name: "callback_make", sig: "(Lkotlin/jvm/functions/Function2;)Lkotlinx/coroutines/Job;")!
+
+            nonisolated public func n() -> Int {
+                return jniContext {
+                    let f_return_java: Int32 = try! Java_peer.call(method: Self.Java_n_6_methodID, options: [], args: [])
+                    return Int(f_return_java)
+                }
+            }
+            nonisolated private static let Java_n_6_methodID = Java_class.getMethodID(name: "n", sig: "()I")!
+        }
+        @_cdecl("Java_C_Swift_1projectionImpl")
+        public func C_Swift_projectionImpl(_ Java_env: JNIEnvPointer, _ Java_target: JavaObjectPointer, _ options: Int32) -> JavaObjectPointer {
+            let projection = C.fromJavaObject(Java_target, options: JConvertibleOptions(rawValue: Int(options)))
+            let factory: () -> Any = { projection }
+            return SwiftClosure0.javaObject(for: factory, options: [])!
+        }
+        """, transformers: transformers)
+    }
+
+    func testMainActorMembers() async throws {
+        try await check(swift: """
+        #if !SKIP_BRIDGE
+        public final class C {
+            @MainActor public var i = 0
+            public init() {
+            }
+            @MainActor public func f() -> Int {
+                return 1
+            }
+            @MainActor public func g() async {
+            }
+            @MainActor public static func s() -> Int {
+                return 1
+            }
+            public func n() -> Int {
+                return 1
+            }
+        }
+        @MainActor public let limit = 5
+        @MainActor extension Int {
+            public func render() -> String {
+                return ""
+            }
+        }
+        nonisolated public final class N {
+        }
+        @MainActor public var gv = 1
+        #endif
+        """, kotlin: """
+        class C: skip.lib.SwiftProjecting {
+            var i = 0
+            constructor() {
+            }
+            fun f(): Int = 1
+            suspend fun g(): Unit = Unit
+            fun callback_g(f_return_callback: () -> Unit) {
+                Task {
+                    g()
+                    f_return_callback()
+                }
+            }
+            fun n(): Int = 1
+
+            override fun Swift_projection(options: Int): () -> Any = Swift_projectionImpl(options)
+            private external fun Swift_projectionImpl(options: Int): () -> Any
+
+            companion object {
+                fun s(): Int = 1
+            }
+        }
+        val limit = 5
+
+        fun Int.render(): String = ""
+        class N: skip.lib.SwiftProjecting {
+
+            override fun Swift_projection(options: Int): () -> Any = Swift_projectionImpl(options)
+            private external fun Swift_projectionImpl(options: Int): () -> Any
+
+            companion object {
+            }
+        }
+        var gv = 1
+        """, swiftBridgeSupport: """
+
+        private let Java_SourceKt = try! JClass(name: "SourceKt")
+        public final class C: BridgedFromKotlin, BridgedFinalClass {
+            nonisolated private static let Java_class = try! JClass(name: "C")
+            nonisolated public let Java_peer: JObject
+            nonisolated public required init(Java_ptr: JavaObjectPointer) {
+                Java_peer = JObject(Java_ptr)
+            }
+            nonisolated private static let Java_Companion_class = try! JClass(name: "C$Companion")
+            nonisolated private static let Java_Companion = JObject(Java_class.getStatic(field: Java_class.getStaticFieldID(name: "Companion", sig: "LC$Companion;")!, options: []))
+            nonisolated public static func fromJavaObject(_ obj: JavaObjectPointer?, options: JConvertibleOptions) -> Self {
+                return .init(Java_ptr: obj!)
+            }
+            nonisolated public func toJavaObject(options: JConvertibleOptions) -> JavaObjectPointer? {
+                return Java_peer.safePointer()
+            }
+
+            @MainActor public var i: Int {
+                get {
+                    return jniContext {
+                        let value_java: Int32 = try! Java_peer.call(method: Self.Java_get_i_methodID, options: [], args: [])
+                        return Int(value_java)
+                    }
+                }
+                set {
+                    jniContext {
+                        let value_java = Int32(newValue).toJavaParameter(options: [])
+                        try! Java_peer.call(method: Self.Java_set_i_methodID, options: [], args: [value_java])
+                    }
+                }
+            }
+            nonisolated private static let Java_get_i_methodID = Java_class.getMethodID(name: "getI", sig: "()I")!
+            nonisolated private static let Java_set_i_methodID = Java_class.getMethodID(name: "setI", sig: "(I)V")!
+
+            public init() {
+                Java_peer = jniContext {
+                    let ptr = try! Self.Java_class.create(ctor: Self.Java_constructor_0_methodID, options: [], args: [])
+                    return JObject(ptr)
+                }
+            }
+            nonisolated private static let Java_constructor_0_methodID = Java_class.getMethodID(name: "<init>", sig: "()V")!
+
+            @MainActor public func f() -> Int {
+                return jniContext {
+                    let f_return_java: Int32 = try! Java_peer.call(method: Self.Java_f_1_methodID, options: [], args: [])
+                    return Int(f_return_java)
+                }
+            }
+            nonisolated private static let Java_f_1_methodID = Java_class.getMethodID(name: "f", sig: "()I")!
+
+            @MainActor public func g() async {
+                await withCheckedContinuation { f_continuation in
+                    let f_return_callback: @Sendable () -> Void = {
+                        f_continuation.resume()
+                    }
+                    jniContext {
+                        let f_return_callback_java = SwiftClosure0.javaObject(for: f_return_callback, options: []).toJavaParameter(options: [])
+                        try! Java_peer.call(method: Self.Java_g_2_methodID, options: [], args: [f_return_callback_java])
+                    }
+                }
+            }
+            nonisolated private static let Java_g_2_methodID = Java_class.getMethodID(name: "callback_g", sig: "(Lkotlin/jvm/functions/Function0;)V")!
+
+            @MainActor public static func s() -> Int {
+                return jniContext {
+                    let f_return_java: Int32 = try! Java_Companion.call(method: Java_Companion_s_3_methodID, options: [], args: [])
+                    return Int(f_return_java)
+                }
+            }
+            nonisolated private static let Java_Companion_s_3_methodID = Java_Companion_class.getMethodID(name: "s", sig: "()I")!
+
+            public func n() -> Int {
+                return jniContext {
+                    let f_return_java: Int32 = try! Java_peer.call(method: Self.Java_n_4_methodID, options: [], args: [])
+                    return Int(f_return_java)
+                }
+            }
+            nonisolated private static let Java_n_4_methodID = Java_class.getMethodID(name: "n", sig: "()I")!
+        }
+        @_cdecl("Java_C_Swift_1projectionImpl")
+        public func C_Swift_projectionImpl(_ Java_env: JNIEnvPointer, _ Java_target: JavaObjectPointer, _ options: Int32) -> JavaObjectPointer {
+            let projection = C.fromJavaObject(Java_target, options: JConvertibleOptions(rawValue: Int(options)))
+            let factory: () -> Any = { projection }
+            return SwiftClosure0.javaObject(for: factory, options: [])!
+        }
+        @MainActor public let limit: Int = 5
+        extension Int {
+            @MainActor public func render() -> String {
+                return jniContext {
+                    let self_java = Int32(self).toJavaParameter(options: [])
+                    let f_return_java: String = try! Java_SourceKt.callStatic(method: Java_render_0_methodID, options: [], args: [self_java])
+                    return f_return_java
+                }
+            }
+        }
+        private let Java_render_0_methodID = Java_SourceKt.getStaticMethodID(name: "render", sig: "(I)Ljava/lang/String;")!
+        nonisolated public final class N: BridgedFromKotlin, BridgedFinalClass {
+            nonisolated private static let Java_class = try! JClass(name: "N")
+            nonisolated public let Java_peer: JObject
+            nonisolated public required init(Java_ptr: JavaObjectPointer) {
+                Java_peer = JObject(Java_ptr)
+            }
+            public init() {
+                Java_peer = jniContext {
+                    let ptr = try! Self.Java_class.create(ctor: Self.Java_constructor_methodID, options: [], args: [])
+                    return JObject(ptr)
+                }
+            }
+            nonisolated private static let Java_constructor_methodID = Java_class.getMethodID(name: "<init>", sig: "()V")!
+            nonisolated public static func fromJavaObject(_ obj: JavaObjectPointer?, options: JConvertibleOptions) -> Self {
+                return .init(Java_ptr: obj!)
+            }
+            nonisolated public func toJavaObject(options: JConvertibleOptions) -> JavaObjectPointer? {
+                return Java_peer.safePointer()
+            }
+        }
+        @_cdecl("Java_N_Swift_1projectionImpl")
+        public func N_Swift_projectionImpl(_ Java_env: JNIEnvPointer, _ Java_target: JavaObjectPointer, _ options: Int32) -> JavaObjectPointer {
+            let projection = N.fromJavaObject(Java_target, options: JConvertibleOptions(rawValue: Int(options)))
+            let factory: () -> Any = { projection }
+            return SwiftClosure0.javaObject(for: factory, options: [])!
+        }
+        @MainActor public var gv: Int {
+            get {
+                return jniContext {
+                    let value_java: Int32 = try! Java_SourceKt.callStatic(method: Java_get_gv_methodID, options: [], args: [])
+                    return Int(value_java)
+                }
+            }
+            set {
+                jniContext {
+                    let value_java = Int32(newValue).toJavaParameter(options: [])
+                    try! Java_SourceKt.callStatic(method: Java_set_gv_methodID, options: [], args: [value_java])
+                }
+            }
+        }
+        private let Java_get_gv_methodID = Java_SourceKt.getStaticMethodID(name: "getGv", sig: "()I")!
+        private let Java_set_gv_methodID = Java_SourceKt.getStaticMethodID(name: "setGv", sig: "(I)V")!
+        """, transformers: transformers)
+    }
+
+    func testMainActorHashable() async throws {
+        try await check(swift: """
+        #if !SKIP_BRIDGE
+        @MainActor
+        public final class C: Hashable {
+            public var i = 0
+            public static func ==(lhs: C, rhs: C) -> Bool {
+                return lhs === rhs
+            }
+            nonisolated public func hash(into hasher: inout Hasher) {
+            }
+        }
+        @MainActor
+        public struct S: Hashable {
+            public var i = 0
+        }
+        #endif
+        """, kotlin: """
+        class C: skip.lib.SwiftProjecting {
+            var i = 0
+            override fun equals(other: Any?): Boolean {
+                if (other !is C) {
+                    return false
+                }
+                val lhs = this
+                val rhs = other
+                return lhs === rhs
+            }
+            override fun hashCode(): Int {
+                var hasher = Hasher()
+                hash(into = InOut<Hasher>({ hasher }, { hasher = it }))
+                return hasher.finalize()
+            }
+            fun hash(into: InOut<Hasher>) = Unit
+
+            override fun Swift_projection(options: Int): () -> Any = Swift_projectionImpl(options)
+            private external fun Swift_projectionImpl(options: Int): () -> Any
+
+            companion object {
+            }
+        }
+        @Suppress("MUST_BE_INITIALIZED")
+        class S: MutableStruct, skip.lib.SwiftProjecting {
+            var i: Int
+                set(newValue) {
+                    willmutate()
+                    field = newValue
+                    didmutate()
+                }
+
+            constructor(i: Int = 0) {
+                this.i = i
+            }
+
+            override var supdate: ((Any) -> Unit)? = null
+            override var smutatingcount = 0
+            override fun scopy(): MutableStruct = S(i)
+
+            override fun equals(other: Any?): Boolean {
+                if (other !is S) return false
+                return i == other.i
+            }
+
+            override fun hashCode(): Int {
+                var result = 1
+                result = Hasher.combine(result, i)
+                return result
+            }
+
+            override fun Swift_projection(options: Int): () -> Any = Swift_projectionImpl(options)
+            private external fun Swift_projectionImpl(options: Int): () -> Any
+
+            companion object {
+            }
+        }
+        """, swiftBridgeSupport: """
+
+        @MainActor public final class C: Hashable, BridgedFromKotlin, BridgedFinalClass {
+            nonisolated private static let Java_class = try! JClass(name: "C")
+            nonisolated public let Java_peer: JObject
+            nonisolated public required init(Java_ptr: JavaObjectPointer) {
+                Java_peer = JObject(Java_ptr)
+            }
+            public init() {
+                Java_peer = jniContext {
+                    let ptr = try! Self.Java_class.create(ctor: Self.Java_constructor_methodID, options: [], args: [])
+                    return JObject(ptr)
+                }
+            }
+            nonisolated private static let Java_constructor_methodID = Java_class.getMethodID(name: "<init>", sig: "()V")!
+            nonisolated public static func fromJavaObject(_ obj: JavaObjectPointer?, options: JConvertibleOptions) -> Self {
+                return .init(Java_ptr: obj!)
+            }
+            nonisolated public func toJavaObject(options: JConvertibleOptions) -> JavaObjectPointer? {
+                return Java_peer.safePointer()
+            }
+
+            @MainActor public var i: Int {
+                get {
+                    return jniContext {
+                        let value_java: Int32 = try! Java_peer.call(method: Self.Java_get_i_methodID, options: [], args: [])
+                        return Int(value_java)
+                    }
+                }
+                set {
+                    jniContext {
+                        let value_java = Int32(newValue).toJavaParameter(options: [])
+                        try! Java_peer.call(method: Self.Java_set_i_methodID, options: [], args: [value_java])
+                    }
+                }
+            }
+            nonisolated private static let Java_get_i_methodID = Java_class.getMethodID(name: "getI", sig: "()I")!
+            nonisolated private static let Java_set_i_methodID = Java_class.getMethodID(name: "setI", sig: "(I)V")!
+
+            nonisolated public static func ==(lhs: C, rhs: C) -> Bool {
+                return jniContext {
+                    let lhs_java = lhs.toJavaObject(options: [])!
+                    let rhs_java = rhs.toJavaParameter(options: [])
+                    return try! Bool.call(Java_isequal_methodID, on: lhs_java, options: [], args: [rhs_java])
+                }
+            }
+            nonisolated private static let Java_isequal_methodID = Java_class.getMethodID(name: "equals", sig: "(Ljava/lang/Object;)Z")!
+
+            nonisolated public func hash(into hasher: inout Hasher) {
+                let hashCode: Int32 = jniContext {
+                    return try! Java_peer.call(method: Self.Java_hashCode_methodID, options: [], args: [])
+                }
+                hasher.combine(hashCode)
+            }
+            nonisolated private static let Java_hashCode_methodID = Java_class.getMethodID(name: "hashCode", sig: "()I")!
+        }
+        @_cdecl("Java_C_Swift_1projectionImpl")
+        public func C_Swift_projectionImpl(_ Java_env: JNIEnvPointer, _ Java_target: JavaObjectPointer, _ options: Int32) -> JavaObjectPointer {
+            let projection = C.fromJavaObject(Java_target, options: JConvertibleOptions(rawValue: Int(options)))
+            let factory: () -> Any = { projection }
+            return SwiftClosure0.javaObject(for: factory, options: [])!
+        }
+        @MainActor public struct S: Hashable, BridgedFromKotlin {
+            nonisolated private static let Java_class = try! JClass(name: "S")
+            nonisolated public var Java_peer: JObject
+            nonisolated public init(Java_ptr: JavaObjectPointer) {
+                Java_peer = JObject(Java_ptr)
+            }
+            nonisolated private static let Java_scopy_methodID = Java_class.getMethodID(name: "scopy", sig: "()Lskip/lib/MutableStruct;")!
+            nonisolated public static func ==(lhs: S, rhs: S) -> Bool {
+                return jniContext {
+                    let lhs_java = lhs.toJavaObject(options: [])!
+                    let rhs_java = rhs.toJavaParameter(options: [])
+                    return try! Bool.call(Java_isequal_methodID, on: lhs_java, options: [], args: [rhs_java])
+                }
+            }
+            nonisolated private static let Java_isequal_methodID = Java_class.getMethodID(name: "equals", sig: "(Ljava/lang/Object;)Z")!
+            nonisolated public func hash(into hasher: inout Hasher) {
+                let hashCode: Int32 = jniContext {
+                    return try! Java_peer.call(method: Self.Java_hashCode_methodID, options: [], args: [])
+                }
+                hasher.combine(hashCode)
+            }
+            nonisolated private static let Java_hashCode_methodID = Java_class.getMethodID(name: "hashCode", sig: "()I")!
+            nonisolated public static func fromJavaObject(_ obj: JavaObjectPointer?, options: JConvertibleOptions) -> Self {
+                return .init(Java_ptr: obj!)
+            }
+            nonisolated public func toJavaObject(options: JConvertibleOptions) -> JavaObjectPointer? {
+                return Java_peer.safePointer()
+            }
+
+            @MainActor public var i: Int {
+                get {
+                    return jniContext {
+                        let value_java: Int32 = try! Java_peer.call(method: Self.Java_get_i_methodID, options: [], args: [])
+                        return Int(value_java)
+                    }
+                }
+                set {
+                    jniContext {
+                        Java_peer = try! JObject(Java_peer.call(method: Self.Java_scopy_methodID, options: [], args: []))
+                        let value_java = Int32(newValue).toJavaParameter(options: [])
+                        try! Java_peer.call(method: Self.Java_set_i_methodID, options: [], args: [value_java])
+                    }
+                }
+            }
+            nonisolated private static let Java_get_i_methodID = Java_class.getMethodID(name: "getI", sig: "()I")!
+            nonisolated private static let Java_set_i_methodID = Java_class.getMethodID(name: "setI", sig: "(I)V")!
+
+            public init(i p_0: Int) {
+                Java_peer = jniContext {
+                    let p_0_java = Int32(p_0).toJavaParameter(options: [])
+                    let ptr = try! Self.Java_class.create(ctor: Self.Java_constructor_0_methodID, options: [], args: [p_0_java])
+                    return JObject(ptr)
+                }
+            }
+            nonisolated private static let Java_constructor_0_methodID = Java_class.getMethodID(name: "<init>", sig: "(I)V")!
+        }
+        @_cdecl("Java_S_Swift_1projectionImpl")
+        public func S_Swift_projectionImpl(_ Java_env: JNIEnvPointer, _ Java_target: JavaObjectPointer, _ options: Int32) -> JavaObjectPointer {
+            let projection = S.fromJavaObject(Java_target, options: JConvertibleOptions(rawValue: Int(options)))
+            let factory: () -> Any = { projection }
+            return SwiftClosure0.javaObject(for: factory, options: [])!
+        }
+        """, transformers: transformers)
+    }
+
+    func testObservableMainActorClass() async throws {
+        try await check(swift: """
+        #if !SKIP_BRIDGE
+        import Observation
+        @Observable @MainActor
+        public final class C {
+            public var i = 0
+            public init() {
+            }
+            public func f() async {
+            }
+        }
+        #endif
+        """, kotlin: """
+        import androidx.compose.runtime.Stable
+        import androidx.compose.runtime.mutableStateOf
+
+        import skip.model.*
+        @Stable
+        class C: Observable, skip.lib.SwiftProjecting {
+            var i: Int
+                get() = _i.wrappedValue
+                set(newValue) {
+                    _i.wrappedValue = newValue
+                }
+            var _i: skip.model.Observed<Int> = skip.model.Observed(0)
+            constructor() {
+            }
+            suspend fun f(): Unit = Unit
+            fun callback_f(f_return_callback: () -> Unit) {
+                Task {
+                    f()
+                    f_return_callback()
+                }
+            }
+
+            override fun Swift_projection(options: Int): () -> Any = Swift_projectionImpl(options)
+            private external fun Swift_projectionImpl(options: Int): () -> Any
+
+            companion object {
+            }
+        }
+        """, swiftBridgeSupport: """
+
+        import Observation
+        @MainActor public final class C: BridgedFromKotlin, BridgedFinalClass {
+            nonisolated private static let Java_class = try! JClass(name: "C")
+            nonisolated public let Java_peer: JObject
+            nonisolated public required init(Java_ptr: JavaObjectPointer) {
+                Java_peer = JObject(Java_ptr)
+            }
+            nonisolated public static func fromJavaObject(_ obj: JavaObjectPointer?, options: JConvertibleOptions) -> Self {
+                return .init(Java_ptr: obj!)
+            }
+            nonisolated public func toJavaObject(options: JConvertibleOptions) -> JavaObjectPointer? {
+                return Java_peer.safePointer()
+            }
+
+            @MainActor public var i: Int {
+                get {
+                    return jniContext {
+                        let value_java: Int32 = try! Java_peer.call(method: Self.Java_get_i_methodID, options: [], args: [])
+                        return Int(value_java)
+                    }
+                }
+                set {
+                    jniContext {
+                        let value_java = Int32(newValue).toJavaParameter(options: [])
+                        try! Java_peer.call(method: Self.Java_set_i_methodID, options: [], args: [value_java])
+                    }
+                }
+            }
+            nonisolated private static let Java_get_i_methodID = Java_class.getMethodID(name: "getI", sig: "()I")!
+            nonisolated private static let Java_set_i_methodID = Java_class.getMethodID(name: "setI", sig: "(I)V")!
+
+            @MainActor public init() {
+                Java_peer = jniContext {
+                    let ptr = try! Self.Java_class.create(ctor: Self.Java_constructor_0_methodID, options: [], args: [])
+                    return JObject(ptr)
+                }
+            }
+            nonisolated private static let Java_constructor_0_methodID = Java_class.getMethodID(name: "<init>", sig: "()V")!
+
+            @MainActor public func f() async {
+                await withCheckedContinuation { f_continuation in
+                    let f_return_callback: @Sendable () -> Void = {
+                        f_continuation.resume()
+                    }
+                    jniContext {
+                        let f_return_callback_java = SwiftClosure0.javaObject(for: f_return_callback, options: []).toJavaParameter(options: [])
+                        try! Java_peer.call(method: Self.Java_f_1_methodID, options: [], args: [f_return_callback_java])
+                    }
+                }
+            }
+            nonisolated private static let Java_f_1_methodID = Java_class.getMethodID(name: "callback_f", sig: "(Lkotlin/jvm/functions/Function0;)V")!
+        }
+        @_cdecl("Java_C_Swift_1projectionImpl")
+        public func C_Swift_projectionImpl(_ Java_env: JNIEnvPointer, _ Java_target: JavaObjectPointer, _ options: Int32) -> JavaObjectPointer {
+            let projection = C.fromJavaObject(Java_target, options: JConvertibleOptions(rawValue: Int(options)))
+            let factory: () -> Any = { projection }
+            return SwiftClosure0.javaObject(for: factory, options: [])!
+        }
+        """, transformers: transformers)
+    }
+
+    func testMainActorProtocol() async throws {
+        try await check(swift: """
+        #if !SKIP_BRIDGE
+        public protocol Base {
+            func read() -> Int
+        }
+        @MainActor
+        public protocol P: Base {
+            func f() -> Int
+            var v: Int { get }
+        }
+        extension P {
+            public func g() -> Int {
+                return 1
+            }
+        }
+        #endif
+        """, kotlin: """
+        interface Base {
+            fun read(): Int
+        }
+        interface P: Base {
+            fun f(): Int
+            val v: Int
+
+            fun g(): Int = 1
+        }
+        """, swiftBridgeSupport: """
+
+        public protocol Base {
+
+            func read() -> Int
+        }
+        public final class Base_BridgeImpl: Base, BridgedFromKotlin {
+            nonisolated private static let Java_class = try! JClass(name: "Base")
+            nonisolated public let Java_peer: JObject
+            nonisolated public required init(Java_ptr: JavaObjectPointer) {
+                Java_peer = JObject(Java_ptr)
+            }
+            public func read() -> Int {
+                return jniContext {
+                    let f_return_java: Int32 = try! Java_peer.call(method: Self.Java_read_0_methodID, options: [], args: [])
+                    return Int(f_return_java)
+                }
+            }
+            nonisolated private static let Java_read_0_methodID = Java_class.getMethodID(name: "read", sig: "()I")!
+            nonisolated public static func fromJavaObject(_ obj: JavaObjectPointer?, options: JConvertibleOptions) -> Self {
+                return .init(Java_ptr: obj!)
+            }
+            nonisolated public func toJavaObject(options: JConvertibleOptions) -> JavaObjectPointer? {
+                return Java_peer.safePointer()
+            }
+        }
+        @MainActor public protocol P: Base {
+
+            @MainActor func f() -> Int
+
+            @MainActor var v: Int { get }
+        }
+        @MainActor public final class P_BridgeImpl: P, BridgedFromKotlin {
+            nonisolated private static let Java_class = try! JClass(name: "P")
+            nonisolated public let Java_peer: JObject
+            nonisolated public required init(Java_ptr: JavaObjectPointer) {
+                Java_peer = JObject(Java_ptr)
+            }
+            @MainActor public var v: Int {
+                get {
+                    return jniContext {
+                        let value_java: Int32 = try! Java_peer.call(method: Self.Java_get_v_methodID, options: [], args: [])
+                        return Int(value_java)
+                    }
+                }
+            }
+            nonisolated private static let Java_get_v_methodID = Java_class.getMethodID(name: "getV", sig: "()I")!
+            @MainActor public func f() -> Int {
+                return jniContext {
+                    let f_return_java: Int32 = try! Java_peer.call(method: Self.Java_f_0_methodID, options: [], args: [])
+                    return Int(f_return_java)
+                }
+            }
+            nonisolated private static let Java_f_0_methodID = Java_class.getMethodID(name: "f", sig: "()I")!
+            nonisolated public func read() -> Int {
+                return jniContext {
+                    let f_return_java: Int32 = try! Java_peer.call(method: Self.Java_read_1_methodID, options: [], args: [])
+                    return Int(f_return_java)
+                }
+            }
+            nonisolated private static let Java_read_1_methodID = Java_class.getMethodID(name: "read", sig: "()I")!
+            nonisolated public static func fromJavaObject(_ obj: JavaObjectPointer?, options: JConvertibleOptions) -> Self {
+                return .init(Java_ptr: obj!)
+            }
+            nonisolated public func toJavaObject(options: JConvertibleOptions) -> JavaObjectPointer? {
+                return Java_peer.safePointer()
+            }
+        }
+        extension P {
+            nonisolated private static var Java_class: JClass { try! JClass(name: "P") }
+            nonisolated private var Java_peer: JavaObjectPointer { (self as! JConvertible).toJavaObject(options: [])! }
+            @MainActor public func g() -> Int {
+                return jniContext {
+                    let f_return_java: Int32 = try! Java_peer.call(method: Self.Java_g_0_methodID, options: [], args: [])
+                    return Int(f_return_java)
+                }
+            }
+            nonisolated private static var Java_g_0_methodID: JavaMethodID { Java_class.getMethodID(name: "g", sig: "()I")! }
+        }
+        """, transformers: transformers)
+    }
+
+    func testMainActorSubclass() async throws {
+        try await check(swift: """
+        #if !SKIP_BRIDGE
+        @MainActor
+        open class Base {
+            public init() {
+            }
+            open func f() -> Int {
+                return 1
+            }
+            nonisolated open func g() -> Int {
+                return 1
+            }
+        }
+        public final class Sub: Base {
+            public override init() {
+            }
+            public override func f() -> Int {
+                return 2
+            }
+            public override func g() -> Int {
+                return 2
+            }
+        }
+        #endif
+        """, kotlin: """
+        open class Base: skip.lib.SwiftProjecting {
+            constructor() {
+            }
+            open fun f(): Int = 1
+            open fun g(): Int = 1
+
+            override fun Swift_projection(options: Int): () -> Any = Swift_projectionImpl(options)
+            private external fun Swift_projectionImpl(options: Int): () -> Any
+
+            companion object: CompanionClass() {
+            }
+            open class CompanionClass {
+            }
+        }
+        class Sub: Base {
+            constructor(): super() {
+            }
+            override fun f(): Int = 2
+            override fun g(): Int = 2
+
+            override fun Swift_projection(options: Int): () -> Any = Swift_projectionImpl(options)
+            private external fun Swift_projectionImpl(options: Int): () -> Any
+
+            companion object: Base.CompanionClass() {
+            }
+        }
+        """, swiftBridgeSupport: """
+
+        @MainActor open class Base: BridgedFromKotlin {
+            nonisolated private static let Java_class = try! JClass(name: "Base")
+            nonisolated public let Java_peer: JObject
+            nonisolated public required init(Java_ptr: JavaObjectPointer) {
+                Java_peer = JObject(Java_ptr)
+            }
+            nonisolated public init(Java_peer: JObject) {
+                self.Java_peer = Java_peer
+            }
+            nonisolated public static func fromJavaObject(_ obj: JavaObjectPointer?, options: JConvertibleOptions) -> Self {
+                return .init(Java_ptr: obj!)
+            }
+            nonisolated public func toJavaObject(options: JConvertibleOptions) -> JavaObjectPointer? {
+                return Java_peer.safePointer()
+            }
+
+            @MainActor public init() {
+                Java_peer = jniContext {
+                    let ptr = try! Self.Java_class.create(ctor: Self.Java_constructor_0_methodID, options: [], args: [])
+                    return JObject(ptr)
+                }
+            }
+            nonisolated private static let Java_constructor_0_methodID = Java_class.getMethodID(name: "<init>", sig: "()V")!
+
+            @MainActor open func f() -> Int {
+                return jniContext {
+                    let f_return_java: Int32 = try! Java_peer.call(method: Self.Java_f_1_methodID, options: [], args: [])
+                    return Int(f_return_java)
+                }
+            }
+            nonisolated private static let Java_f_1_methodID = Java_class.getMethodID(name: "f", sig: "()I")!
+
+            nonisolated open func g() -> Int {
+                return jniContext {
+                    let f_return_java: Int32 = try! Java_peer.call(method: Self.Java_g_2_methodID, options: [], args: [])
+                    return Int(f_return_java)
+                }
+            }
+            nonisolated private static let Java_g_2_methodID = Java_class.getMethodID(name: "g", sig: "()I")!
+        }
+        @_cdecl("Java_Base_Swift_1projectionImpl")
+        public func Base_Swift_projectionImpl(_ Java_env: JNIEnvPointer, _ Java_target: JavaObjectPointer, _ options: Int32) -> JavaObjectPointer {
+            let projection = Base.fromJavaObject(Java_target, options: JConvertibleOptions(rawValue: Int(options)))
+            let factory: () -> Any = { projection }
+            return SwiftClosure0.javaObject(for: factory, options: [])!
+        }
+        @MainActor public final class Sub: Base, BridgedFinalClass {
+            nonisolated private static let Java_class = try! JClass(name: "Sub")
+            nonisolated public required init(Java_ptr: JavaObjectPointer) {
+                super.init(Java_ptr: Java_ptr)
+            }
+            nonisolated public override init(Java_peer: JObject) {
+                super.init(Java_peer: Java_peer)
+            }
+
+            public override init() {
+                let Java_peer = jniContext {
+                    let ptr = try! Self.Java_class.create(ctor: Self.Java_constructor_0_methodID, options: [], args: [])
+                    return JObject(ptr)
+                }
+                super.init(Java_peer: Java_peer)
+            }
+            nonisolated private static let Java_constructor_0_methodID = Java_class.getMethodID(name: "<init>", sig: "()V")!
+
+            public override func f() -> Int {
+                return jniContext {
+                    let f_return_java: Int32 = try! Java_peer.call(method: Self.Java_f_1_methodID, options: [], args: [])
+                    return Int(f_return_java)
+                }
+            }
+            nonisolated private static let Java_f_1_methodID = Java_class.getMethodID(name: "f", sig: "()I")!
+
+            public override func g() -> Int {
+                return jniContext {
+                    let f_return_java: Int32 = try! Java_peer.call(method: Self.Java_g_2_methodID, options: [], args: [])
+                    return Int(f_return_java)
+                }
+            }
+            nonisolated private static let Java_g_2_methodID = Java_class.getMethodID(name: "g", sig: "()I")!
+        }
+        @_cdecl("Java_Sub_Swift_1projectionImpl")
+        public func Sub_Swift_projectionImpl(_ Java_env: JNIEnvPointer, _ Java_target: JavaObjectPointer, _ options: Int32) -> JavaObjectPointer {
+            let projection = Sub.fromJavaObject(Java_target, options: JConvertibleOptions(rawValue: Int(options)))
+            let factory: () -> Any = { projection }
+            return SwiftClosure0.javaObject(for: factory, options: [])!
+        }
+        """, transformers: transformers)
+    }
+
+    func testMainActorStaticAndInstanceFunctions() async throws {
+        try await check(swift: """
+        #if !SKIP_BRIDGE
+        public final class C {
+            public init() {
+            }
+            @MainActor public static func f() -> Int {
+                return 1
+            }
+            public func f() -> Int {
+                return 2
+            }
+        }
+        #endif
+        """, kotlin: """
+        class C: skip.lib.SwiftProjecting {
+            constructor() {
+            }
+            fun f(): Int = 2
+
+            override fun Swift_projection(options: Int): () -> Any = Swift_projectionImpl(options)
+            private external fun Swift_projectionImpl(options: Int): () -> Any
+
+            companion object {
+                fun f(): Int = 1
+            }
+        }
+        """, swiftBridgeSupport: """
+
+        public final class C: BridgedFromKotlin, BridgedFinalClass {
+            nonisolated private static let Java_class = try! JClass(name: "C")
+            nonisolated public let Java_peer: JObject
+            nonisolated public required init(Java_ptr: JavaObjectPointer) {
+                Java_peer = JObject(Java_ptr)
+            }
+            nonisolated private static let Java_Companion_class = try! JClass(name: "C$Companion")
+            nonisolated private static let Java_Companion = JObject(Java_class.getStatic(field: Java_class.getStaticFieldID(name: "Companion", sig: "LC$Companion;")!, options: []))
+            nonisolated public static func fromJavaObject(_ obj: JavaObjectPointer?, options: JConvertibleOptions) -> Self {
+                return .init(Java_ptr: obj!)
+            }
+            nonisolated public func toJavaObject(options: JConvertibleOptions) -> JavaObjectPointer? {
+                return Java_peer.safePointer()
+            }
+
+            public init() {
+                Java_peer = jniContext {
+                    let ptr = try! Self.Java_class.create(ctor: Self.Java_constructor_0_methodID, options: [], args: [])
+                    return JObject(ptr)
+                }
+            }
+            nonisolated private static let Java_constructor_0_methodID = Java_class.getMethodID(name: "<init>", sig: "()V")!
+
+            @MainActor public static func f() -> Int {
+                return jniContext {
+                    let f_return_java: Int32 = try! Java_Companion.call(method: Java_Companion_f_1_methodID, options: [], args: [])
+                    return Int(f_return_java)
+                }
+            }
+            nonisolated private static let Java_Companion_f_1_methodID = Java_Companion_class.getMethodID(name: "f", sig: "()I")!
+
+            public func f() -> Int {
+                return jniContext {
+                    let f_return_java: Int32 = try! Java_peer.call(method: Self.Java_f_2_methodID, options: [], args: [])
+                    return Int(f_return_java)
+                }
+            }
+            nonisolated private static let Java_f_2_methodID = Java_class.getMethodID(name: "f", sig: "()I")!
+        }
+        @_cdecl("Java_C_Swift_1projectionImpl")
+        public func C_Swift_projectionImpl(_ Java_env: JNIEnvPointer, _ Java_target: JavaObjectPointer, _ options: Int32) -> JavaObjectPointer {
+            let projection = C.fromJavaObject(Java_target, options: JConvertibleOptions(rawValue: Int(options)))
+            let factory: () -> Any = { projection }
+            return SwiftClosure0.javaObject(for: factory, options: [])!
+        }
+        """, transformers: transformers)
+    }
+
+    func testNonisolatedRefiningProtocol() async throws {
+        try await check(swift: """
+        #if !SKIP_BRIDGE
+        @MainActor public protocol P {
+            func p() -> Int
+        }
+        nonisolated public protocol Q: P {
+            func q() -> Int
+        }
+        #endif
+        """, kotlin: """
+        interface P {
+            fun p(): Int
+        }
+        interface Q: P {
+            fun q(): Int
+        }
+        """, swiftBridgeSupport: """
+
+        @MainActor public protocol P {
+
+            @MainActor func p() -> Int
+        }
+        @MainActor public final class P_BridgeImpl: P, BridgedFromKotlin {
+            nonisolated private static let Java_class = try! JClass(name: "P")
+            nonisolated public let Java_peer: JObject
+            nonisolated public required init(Java_ptr: JavaObjectPointer) {
+                Java_peer = JObject(Java_ptr)
+            }
+            @MainActor public func p() -> Int {
+                return jniContext {
+                    let f_return_java: Int32 = try! Java_peer.call(method: Self.Java_p_0_methodID, options: [], args: [])
+                    return Int(f_return_java)
+                }
+            }
+            nonisolated private static let Java_p_0_methodID = Java_class.getMethodID(name: "p", sig: "()I")!
+            nonisolated public static func fromJavaObject(_ obj: JavaObjectPointer?, options: JConvertibleOptions) -> Self {
+                return .init(Java_ptr: obj!)
+            }
+            nonisolated public func toJavaObject(options: JConvertibleOptions) -> JavaObjectPointer? {
+                return Java_peer.safePointer()
+            }
+        }
+        nonisolated public protocol Q: P {
+
+            func q() -> Int
+        }
+        public final class Q_BridgeImpl: Q, BridgedFromKotlin {
+            nonisolated private static let Java_class = try! JClass(name: "Q")
+            nonisolated public let Java_peer: JObject
+            nonisolated public required init(Java_ptr: JavaObjectPointer) {
+                Java_peer = JObject(Java_ptr)
+            }
+            public func q() -> Int {
+                return jniContext {
+                    let f_return_java: Int32 = try! Java_peer.call(method: Self.Java_q_0_methodID, options: [], args: [])
+                    return Int(f_return_java)
+                }
+            }
+            nonisolated private static let Java_q_0_methodID = Java_class.getMethodID(name: "q", sig: "()I")!
+            @MainActor public func p() -> Int {
+                return jniContext {
+                    let f_return_java: Int32 = try! Java_peer.call(method: Self.Java_p_1_methodID, options: [], args: [])
+                    return Int(f_return_java)
+                }
+            }
+            nonisolated private static let Java_p_1_methodID = Java_class.getMethodID(name: "p", sig: "()I")!
+            nonisolated public static func fromJavaObject(_ obj: JavaObjectPointer?, options: JConvertibleOptions) -> Self {
+                return .init(Java_ptr: obj!)
+            }
+            nonisolated public func toJavaObject(options: JConvertibleOptions) -> JavaObjectPointer? {
+                return Java_peer.safePointer()
+            }
+        }
         """, transformers: transformers)
     }
 

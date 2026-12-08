@@ -2596,7 +2596,7 @@ final class KotlinInterfaceDeclaration: KotlinStatement {
                     return true
                 }
             } else if let originalFunctionDeclaration = originalMembers[i] as? KotlinFunctionDeclaration, let functionDeclaration = member as? KotlinFunctionDeclaration {
-                if originalFunctionDeclaration.isStatic == functionDeclaration.isStatic && originalFunctionDeclaration.name == functionDeclaration.name && originalFunctionDeclaration.functionType == functionDeclaration.functionType {
+                if originalFunctionDeclaration.isStatic == functionDeclaration.isStatic && originalFunctionDeclaration.name == functionDeclaration.name && originalFunctionDeclaration.functionType.isSameFunctionType(as: functionDeclaration.functionType) {
                     member.ensureLeadingNewlines(originalMembers[i].leadingNewlines)
                     originalMembers[i] = member
                     return true
