@@ -15,6 +15,11 @@ extension Message {
         return Message(kind: .warning, message: "Skip is unable to match this API call to determine the correct actor on which to run it. Consider adding additional type information", sourceDerived: sourceDerived, source: source)
     }
 
+    // Idea: wrap in a lambda that calls the function inside MainActor.run
+    static func kotlinMainActorToAsyncConversion(_ sourceDerived: SourceDerived, source: Source) -> Message {
+        return Message(kind: .warning, message: "Skip does not switch to the main actor when converting this synchronous main actor function to an async function type, so it may run off the main actor. Consider passing a closure instead, e.g. '{ @MainActor x in f(x) }'", sourceDerived: sourceDerived, source: source)
+    }
+
     // Idea: auto-translate to function?
     static func kotlinAsyncConstructor(_ sourceDerived: SourceDerived, source: Source) -> Message {
         return Message(kind: .error, message: "Kotlin does not support async constructors. Consider using a factory function", sourceDerived: sourceDerived, source: source)

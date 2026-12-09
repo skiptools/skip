@@ -1431,6 +1431,123 @@ final class ConcurrencyTests: XCTestCase {
         """)
     }
 
+    /// Check that the given Swift produces exactly one main actor to async conversion warning, on the line marked `// warn`.
+    private func checkMainActorToAsyncConversionWarning(_ swift: String, file: StaticString = #filePath, line: UInt = #line) async throws {
+        let source = """
+        func api(with: @escaping @Sendable (String, Int) async throws -> Int) {}
+
+        """ + swift
+        let expectedLine = try XCTUnwrap(source.components(separatedBy: "\n").firstIndex { $0.hasSuffix("// warn") }, file: file, line: line) + 1
+        let messages = try await transpile(files: [tmpFile(named: "Source.swift", contents: source)])
+        XCTAssertEqual(messages.count, 1, "\(messages)", file: file, line: line)
+        XCTAssertTrue(messages.first?.message.hasPrefix("Skip does not switch to the main actor when converting") == true, "\(messages)", file: file, line: line)
+        XCTAssertEqual(messages.first?.sourceRange?.start.line, expectedLine, file: file, line: line)
+    }
+
+    func testMainActorFunctionToAsyncConversion() async throws {
+        // Converting a sync main actor function to an async function type would need a thunk that hops to the main actor
+        let conversions = [
+            "api(with: syncResolver) // warn",
+            "api(with: self.syncResolver) // warn",
+            "api(with: m) // warn",
+            "api(with: globalResolver) // warn",
+            "let a: (String, Int) async -> Int = syncResolver // warn",
+            "let a: (@MainActor (String, Int) async -> Int)? = syncResolver // warn",
+        ]
+        for conversion in conversions {
+            try await checkMainActorToAsyncConversionWarning("""
+            @MainActor func globalResolver(_ s: String, _ i: Int) -> Int { 1 }
+            @MainActor final class C {
+                func syncResolver(_ s: String, _ i: Int) -> Int { 1 }
+                func f(m: @escaping @MainActor (String, Int) -> Int) {
+                    \(conversion)
+                }
+            }
+            """)
+        }
+        try await checkMainActorToAsyncConversionWarning("""
+        @MainActor final class C {
+            func syncResolver(_ s: String, _ i: Int) -> Int { 1 }
+            func f() -> (String, Int) async -> Int {
+                return syncResolver // warn
+            }
+        }
+        """)
+
+        let supportingSwift = """
+        func api(with: @escaping @Sendable (String, Int) async throws -> Int) {}
+        func apiSync(with: @escaping (String, Int) -> Int) {}
+        """
+        try await check(supportingSwift: supportingSwift, swift: """
+        @MainActor final class C {
+            var callback: @Sendable (String, Int) -> Int = { _, _ in 1 }
+            func syncResolver(_ s: String, _ i: Int) -> Int { 1 }
+            func asyncResolver(_ s: String, _ i: Int) async -> Int { 1 }
+            nonisolated func nonisolatedResolver(_ s: String, _ i: Int) -> Int { 1 }
+
+            func f(p: @escaping @Sendable (String, Int) -> Int) {
+                api(with: asyncResolver)
+                api(with: nonisolatedResolver)
+                api(with: p)
+                api(with: callback)
+                apiSync(with: syncResolver)
+                api(with: { @MainActor s, i in self.syncResolver(s, i) })
+            }
+        }
+        """, kotlin: """
+        internal class C {
+            internal var callback: (String, Int) -> Int = { _, _ -> 1 }
+            internal fun syncResolver(s: String, i: Int): Int = 1
+            internal suspend fun asyncResolver(s: String, i: Int): Int = MainActor.run l@{
+                return@l 1
+            }
+            internal fun nonisolatedResolver(s: String, i: Int): Int = 1
+
+            internal fun f(p: (String, Int) -> Int) {
+                api(with = ::asyncResolver)
+                api(with = ::nonisolatedResolver)
+                api(with = p)
+                api(with = callback)
+                apiSync(with = ::syncResolver)
+                api(with = { s, i -> MainActor.run { this.syncResolver(s, i) } })
+            }
+        }
+        """)
+    }
+
+    func testMainActorFunctionToAsyncConversionWithoutWarning() async throws {
+        // Function references are matched by name alone, so don't warn when an overload might be the one Swift selects
+        let sources = [
+            """
+            @MainActor func work(_ x: String) -> String { x }
+            func work(_ x: Int) async -> Int { x }
+            func demo() -> (Int) async -> Int { work }
+            """,
+            """
+            @MainActor final class C {
+                func work(_ x: Int) -> Int { x }
+                func work(_ x: Int) async -> Int { x }
+                func demo() -> (Int) async -> Int { work }
+            }
+            """,
+            // Runtime type checks and casts don't convert
+            """
+            @MainActor func work(_ x: Int) -> Int { x }
+            func isAsync() -> Bool { work is (Int) async -> Int }
+            func asAsync() -> ((Int) async -> Int)? { work as? (Int) async -> Int }
+            """,
+        ]
+        for source in sources {
+            let messages = try await transpile(files: [tmpFile(named: "Source.swift", contents: source)])
+            XCTAssertEqual(messages.count, 0, "\(messages)")
+        }
+        // Coercion does convert
+        try await checkMainActorToAsyncConversionWarning("""
+        @MainActor func work(_ x: Int) -> Int { x }
+        func demo() -> (Int) async -> Int { work as (Int) async -> Int } // warn
+        """)
+    }
+
     func testSuspendingNestingClosure() async throws {
         try await check(swift: """
         func f() async -> Int? {
