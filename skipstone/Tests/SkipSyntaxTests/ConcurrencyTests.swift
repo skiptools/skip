@@ -1101,6 +1101,121 @@ final class ConcurrencyTests: XCTestCase {
         """)
     }
 
+    func testFunctionTypeParameterNamesAreNotLabels() async throws {
+        let context = try await setUpContext(swift: """
+        let named: (_ name: String, _ count: Int) async -> Int = { _, _ in 0 }
+        let unnamed: (String, Int) async -> Int = { _, _ in 0 }
+        """)
+        let named = try XCTUnwrap(context.global.lookup(name: "named").first as? CodebaseInfo.VariableInfo)
+        let unnamed = try XCTUnwrap(context.global.lookup(name: "unnamed").first as? CodebaseInfo.VariableInfo)
+        XCTAssertEqual(named.signature, unnamed.signature)
+    }
+
+    func testCallFunctionTypedValueWithParameterNames() async throws {
+        try await check(swift: """
+        actor A {
+            let stored: @Sendable (_ value: Int) async -> Int
+
+            init(stored: @escaping @Sendable (_ value: Int) async -> Int) {
+                self.stored = stored
+            }
+
+            func resolve(name: String, resolver: @escaping @Sendable (_ name: String, _ count: Int) async throws -> Int) async throws -> Int {
+                return try await resolver(name, 1)
+            }
+
+            func mainActorValue(m: @MainActor (_ value: Int) -> Int) async -> Int {
+                return await m(1)
+            }
+
+            func storedValue() async -> Int {
+                return await stored(1)
+            }
+        }
+
+        func resolve(resolver: (_ name: String) async -> Int) async -> Int {
+            return await resolver("name")
+        }
+        """, kotlin: """
+        internal class A: Actor {
+            override val isolatedContext = Actor.isolatedContext()
+            internal val stored: suspend (Int) -> Int
+
+            internal constructor(stored: suspend (Int) -> Int) {
+                this.stored = stored
+            }
+
+            internal suspend fun resolve(name: String, resolver: suspend (String, Int) -> Int): Int = Actor.run(this) l@{
+                return@l resolver(name, 1)
+            }
+
+            internal suspend fun mainActorValue(m: (Int) -> Int): Int = Actor.run(this) l@{
+                return@l MainActor.run { m(1) }
+            }
+
+            internal suspend fun storedValue(): Int = Actor.run(this) l@{
+                return@l stored(1)
+            }
+        }
+
+        internal suspend fun resolve(resolver: suspend (String) -> Int): Int = Async.run l@{
+            return@l resolver("name")
+        }
+        """)
+    }
+
+    func testCallTypealiasedFunctionTypedValue() async throws {
+        try await check(swift: """
+        class G {
+            typealias Resolver = @Sendable (_ name: String, _ first: G) async throws -> Int
+        }
+        typealias MainActorFunction = @MainActor (Int) -> Int
+        typealias AsyncFunction = (Int) async -> Int
+
+        actor A {
+            func resolve(resolver: @escaping G.Resolver) async throws -> Int {
+                return try await resolver("name", G())
+            }
+
+            func mainActorValue(m: MainActorFunction) async -> Int {
+                return await m(1)
+            }
+
+            func asyncValue(a: AsyncFunction) async -> Int {
+                return await a(1)
+            }
+        }
+        """, kotlin: """
+        internal open class G {
+        }
+        internal typealias MainActorFunction = (Int) -> Int
+        internal typealias AsyncFunction = suspend (Int) -> Int
+
+        internal class A: Actor {
+            override val isolatedContext = Actor.isolatedContext()
+            internal suspend fun resolve(resolver: suspend (String, G) -> Int): Int = Actor.run(this) l@{
+                return@l resolver("name", G())
+            }
+
+            internal suspend fun mainActorValue(m: (Int) -> Int): Int = Actor.run(this) l@{
+                return@l MainActor.run { m(1) }
+            }
+
+            internal suspend fun asyncValue(a: suspend (Int) -> Int): Int = Actor.run(this) l@{
+                return@l a(1)
+            }
+        }
+        """)
+    }
+
+    func testLegacyFunctionTypeParameterLabelsMatchUnlabeledArguments() async throws {
+        // Codebase info exported by older versions of Skip used a "_" label for function type parameters
+        let context = try await setUpContext(swift: "")
+        let legacyFunctionType: TypeSignature = .function([TypeSignature.Parameter(label: "_", type: .string)], .int, APIFlags(), nil)
+        let arguments = [LabeledValue(label: nil, value: ArgumentValue(type: .string))]
+        XCTAssertNotNil(context.callableSignature(of: legacyFunctionType, arguments: arguments))
+    }
+
     func testActorDeclaration() async throws {
         try await checkProducesMessage(swift: """
         actor A {

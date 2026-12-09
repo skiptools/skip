@@ -364,7 +364,7 @@ struct TypeInferenceContext {
         }
 
         // Not a known member function. Check functions that can be invoked without a target type
-        if var (localFunction, _, _) = localIdentifierTypes[name], case .function(_, _, _, let attributes) = localFunction {
+        if var localFunction = localIdentifierTypes[name]?.type.asTypealiased(nil), case .function(_, _, _, let attributes) = localFunction {
             if let codebaseInfo {
                 if let localType = path.last?.typeSignature?.asMetaType(path.last?.isStatic == true).constrainedTypeWithGenerics(generics) {
                     localFunction = localFunction.resolvingSelf(in: nil, to: localType)
