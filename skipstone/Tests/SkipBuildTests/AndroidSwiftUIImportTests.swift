@@ -104,6 +104,63 @@ final class AndroidSwiftUIImportTests: XCTestCase {
         XCTAssertEqual(AndroidSwiftUIImports.scratchPath(packagePath: root.path, configuredPath: root.appendingPathComponent("legacy").path), root.appendingPathComponent("legacy/swiftui-imports").path)
     }
 
+    /// `skip android test` builds the original package, so it must go through a mirror with the generated aliases.
+    /// Builds on the host with a stand-in skip-fuse-ui: macOS has a real SwiftUI, so check module names, not canImport.
+    func testOriginalPackageBuildsThroughAliasedMirror() throws {
+        let root = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        func write(_ contents: String, _ path: String) throws {
+            let url = root.appendingPathComponent(path)
+            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try contents.write(to: url, atomically: true, encoding: .utf8)
+        }
+        try write("""
+        // swift-tools-version: 6.1
+        import PackageDescription
+        let package = Package(name: "skip-fuse-ui", products: [.library(name: "SkipFuseUI", targets: ["SkipFuseUI", "SwiftUI"])],
+            targets: [.target(name: "SkipFuseUI"), .target(name: "SwiftUI", dependencies: ["SkipFuseUI"])])
+        """, "skip-fuse-ui/Package.swift")
+        try write("public struct Text { public init(_ s: String) {} }", "skip-fuse-ui/Sources/SkipFuseUI/Text.swift")
+        try write("@_exported import SkipFuseUI", "skip-fuse-ui/Sources/SwiftUI/SwiftUI.swift")
+        // No products: SwiftPM applies aliases here only because a test target reaches Consumer.
+        try write("""
+        // swift-tools-version: 6.1
+        import PackageDescription
+        let package = Package(name: "App", dependencies: [.package(path: "../skip-fuse-ui")], targets: [
+            .target(name: "Consumer", dependencies: [.product(name: "SkipFuseUI", package: "skip-fuse-ui")]),
+            .target(name: "Other"),
+            .testTarget(name: "ConsumerTests", dependencies: ["Consumer"]),
+        ])
+        """, "app/Package.swift")
+        try write("import SwiftUI\nfunc make() { _ = Text(\"x\") }", "app/Sources/Consumer/Consumer.swift")
+        try write("public let other = 1", "app/Sources/Other/Other.swift")
+        try write("@testable import Consumer", "app/Tests/ConsumerTests/ConsumerTests.swift")
+
+        let app = root.appendingPathComponent("app")
+        let mirror = try XCTUnwrap(AndroidSwiftUIImports.mirrorPackage(packagePath: app.path))
+        XCTAssertEqual(try AndroidSwiftUIImports.mirrorPackage(packagePath: mirror), nil, "the mirror already has the aliases")
+        let scratch = try XCTUnwrap(AndroidSwiftUIImports.scratchPath(packagePath: app.path, configuredPath: nil))
+        XCTAssertEqual(scratch, app.appendingPathComponent(".build/swiftui-imports").path)
+
+        var environment = ProcessInfo.processInfo.environment
+        environment["TARGET_OS_ANDROID"] = "1"
+        func build() throws -> Set<String> {
+            _ = try TSCBasic.Process.checkNonZeroExit(
+                arguments: ["/usr/bin/env", "swift", "build", "--build-tests", "--package-path", mirror, "--scratch-path", scratch],
+                environmentBlock: .init(environment))
+            let modules = FileManager.default.enumerator(atPath: scratch)?.compactMap { $0 as? String }
+                .filter { $0.hasSuffix(".swiftmodule") }.map { URL(fileURLWithPath: $0).lastPathComponent } ?? []
+            return Set(modules)
+        }
+        var modules = try build()
+        XCTAssertTrue(modules.contains("SkipCompatibilitySwiftUI.swiftmodule"), "\(modules)")
+        XCTAssertFalse(modules.contains("SwiftUI.swiftmodule"), "\(modules)")
+        // Recompiling an unrelated target after the compatibility module exists must not reintroduce the unaliased name.
+        try write("public let other = 2", "app/Sources/Other/Other.swift")
+        modules = try build()
+        XCTAssertFalse(modules.contains("SwiftUI.swiftmodule"), "\(modules)")
+    }
+
     private func temporaryDirectory() throws -> URL {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)

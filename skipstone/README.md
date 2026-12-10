@@ -183,6 +183,11 @@ Android builds of these generated packages use a `swiftui-imports` subdirectory 
 scratch directory. This keeps old, unaliased `SwiftUI.swiftmodule` artifacts out of their search
 paths without deleting existing build outputs.
 
+`skip android build` and `skip android test` run SwiftPM on the original package, whose manifest
+has no such aliases. When that manifest depends on `SkipFuseUI`, they build a mirror of the package
+in `.build/swiftui-imports-package` instead: the same sources through symbolic links, and a copy of
+the manifest with the aliases added, built into the same `swiftui-imports` scratch subdirectory.
+
 ## Releasing Skip
 
 A release of Skip publishes a new version of both the `skip` command-line tool and the `skip`
