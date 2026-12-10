@@ -35,7 +35,21 @@ enum AndroidSwiftUIImports {
         // Keep the original directory name: SwiftPM derives the root package identity from it.
         let mirror = root.appendingPathComponent(".build/swiftui-imports-package/" + root.lastPathComponent)
         try fm.createDirectory(at: mirror, withIntermediateDirectories: true)
-        for entry in entries where entry != "Package.swift" && entry != ".build" {
+        // Share the lockfile even before it exists, so SwiftPM writes new pins back to the original package.
+        let resolved = root.appendingPathComponent("Package.resolved")
+        let mirrorResolved = mirror.appendingPathComponent("Package.resolved")
+        if (try? fm.destinationOfSymbolicLink(atPath: mirrorResolved.path)) == nil {
+            // Older mirrors may already contain their own lockfile. Prefer the original when both exist.
+            if fm.fileExists(atPath: mirrorResolved.path) {
+                if fm.fileExists(atPath: resolved.path) {
+                    try fm.removeItem(at: mirrorResolved)
+                } else {
+                    try fm.moveItem(at: mirrorResolved, to: resolved)
+                }
+            }
+            try fm.createSymbolicLink(at: mirrorResolved, withDestinationURL: resolved)
+        }
+        for entry in entries where entry != "Package.swift" && entry != ".build" && entry != "Package.resolved" {
             let link = mirror.appendingPathComponent(entry)
             if (try? fm.destinationOfSymbolicLink(atPath: link.path)) == nil {
                 try fm.createSymbolicLink(at: link, withDestinationURL: root.appendingPathComponent(entry))
@@ -50,15 +64,25 @@ enum AndroidSwiftUIImports {
         return mirror.path
     }
 
-    /// Relative `.package(path:)` dependencies must resolve against the original package, not its mirror.
+    /// Relative local and source-control dependencies must resolve against the original package, not its mirror.
     // ponytail: drops traits on relative local dependencies (their API needs tools 6.1); pass them through if a package needs them
     static func localPathsAddendum(originalPath: String) -> String {
         """
 
         // Resolve local package paths against the original package, not Skip's mirror of it.
         package.dependencies = package.dependencies.map { dependency in
-            guard case .fileSystem(_, let path) = dependency.kind, !path.hasPrefix("/") else { return dependency }
-            return .package(path: \(originalPath.debugDescription) + "/" + path)
+            switch dependency.kind {
+            case .fileSystem(let name, let path) where !path.hasPrefix("/") && !path.hasPrefix("~"):
+                let path = \(originalPath.debugDescription) + "/" + path
+                if let name { return .package(name: name, path: path) }
+                return .package(path: path)
+            case .sourceControl(let name, let location, _)
+                where !location.hasPrefix("/") && !location.hasPrefix("~") && !location.contains(":"):
+                // This overload preserves both explicit names and every source-control requirement kind.
+                return .package(name: name, url: \(originalPath.debugDescription) + "/" + location, dependency.requirement)
+            default:
+                return dependency
+            }
         }
 
         """
