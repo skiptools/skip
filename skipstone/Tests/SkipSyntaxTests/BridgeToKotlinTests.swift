@@ -9866,10 +9866,12 @@ final class BridgeToKotlinTests: XCTestCase {
 
             @androidx.compose.runtime.Composable
             override fun Evaluate(context: skip.ui.ComposeContext, options: Int): kotlin.collections.List<Renderable> {
-                val rememberedcount = androidx.compose.runtime.saveable.rememberSaveable(stateSaver = context.stateSaver as androidx.compose.runtime.saveable.Saver<skip.ui.StateSupport, Any>) { androidx.compose.runtime.mutableStateOf(Swift_initState_count(Swift_peer)) }
-                Swift_syncState_count(Swift_peer, rememberedcount.value)
-                val rememberedflag = androidx.compose.runtime.saveable.rememberSaveable(stateSaver = context.stateSaver as androidx.compose.runtime.saveable.Saver<skip.ui.AppStorageSupport, Any>) { androidx.compose.runtime.mutableStateOf(Swift_initState_flag(Swift_peer)) }
-                Swift_syncState_flag(Swift_peer, rememberedflag.value)
+                val rememberedcount = androidx.compose.runtime.saveable.rememberSaveable(stateSaver = context.stateSaver as androidx.compose.runtime.saveable.Saver<skip.ui.StateSupport?, Any>) { androidx.compose.runtime.mutableStateOf(Swift_initState_count(Swift_peer)) }
+                val supportcount = rememberedcount.value ?: Swift_initState_count(Swift_peer).also { rememberedcount.value = it }
+                Swift_syncState_count(Swift_peer, supportcount)
+                val rememberedflag = androidx.compose.runtime.saveable.rememberSaveable(stateSaver = context.stateSaver as androidx.compose.runtime.saveable.Saver<skip.ui.AppStorageSupport?, Any>) { androidx.compose.runtime.mutableStateOf(Swift_initState_flag(Swift_peer)) }
+                val supportflag = rememberedflag.value ?: Swift_initState_flag(Swift_peer).also { rememberedflag.value = it }
+                Swift_syncState_flag(Swift_peer, supportflag)
                 val envkeydismiss = Swift_initEnvironment_dismiss(Swift_peer)
                 val envvaluedismiss = skip.ui.EnvironmentValues.shared.bridged(envkeydismiss)
                 Swift_syncEnvironment_dismiss(Swift_peer, envvaluedismiss)
