@@ -260,7 +260,7 @@ fileprivate extension AndroidOperationCommand {
             buildOutputFolder = binPath
         } else {
             buildOutputFolder = [
-                toolchainOptions.scratchPath ?? (packageDir + "/.build"),
+                swiftScratchPath ?? (packageDir + "/.build"),
                 arch.tripleKey(api: apiLevel, sdkVersion: tc.swiftSDKVersion),
                 buildConfig.rawValue,
             ].joined(separator: "/")
@@ -743,7 +743,7 @@ fileprivate extension AndroidOperationCommand {
         let apiLevel = toolchainOptions.androidAPILevel
         let tc = try buildToolchainConfiguration(for: arch)
         let swiftCmd = tc.toolchainPath.appendingPathComponent("usr/bin/swift", isDirectory: false).path
-        let scratch = toolchainOptions.scratchPath ?? (packageDir + "/.build")
+        let scratch = swiftScratchPath ?? (packageDir + "/.build")
         let buildSystemArgs = args
 
         return TestLibsTarget(

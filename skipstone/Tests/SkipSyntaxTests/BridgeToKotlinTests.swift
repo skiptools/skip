@@ -5603,6 +5603,520 @@ final class BridgeToKotlinTests: XCTestCase {
         """, transformers: transformers)
     }
 
+    func testMainActorProtocolExtension() async throws {
+        try await check(swiftBridge: """
+        @MainActor public protocol P {
+            var i: Int { get }
+            func a(i: Int) -> Int
+        }
+        extension P {
+            public var i: Int {
+                return 0
+            }
+            public func a(i: Int) -> Int {
+                return 0
+            }
+            public func b() async {
+            }
+        }
+        """, kotlin: """
+        interface P {
+            val i: Int
+                get() = Swift_P_i(this)
+            fun a(i: Int): Int = Swift_P_a_0(this, i)
+            suspend fun b(): Unit = Async.run {
+                kotlin.coroutines.suspendCoroutine { f_continuation ->
+                    Swift_callback_P_b_1(this) {
+                        f_continuation.resumeWith(kotlin.Result.success(Unit))
+                    }
+                }
+            }
+        }
+        private external fun Swift_callback_P_b_1(Java_iface: P, f_callback: () -> Unit)
+        private external fun Swift_P_a_0(Java_iface: P, i: Int): Int
+        private external fun Swift_P_i(Java_iface: P): Int
+        """, swiftBridgeSupport: """
+        @MainActor public final class P_BridgeImpl: P, BridgedFromKotlin {
+            nonisolated private static let Java_class = try! JClass(name: "P")
+            nonisolated public let Java_peer: JObject
+            nonisolated public required init(Java_ptr: JavaObjectPointer) {
+                Java_peer = JObject(Java_ptr)
+            }
+            @MainActor public var i: Int {
+                get {
+                    return jniContext {
+                        let value_java: Int32 = try! Java_peer.call(method: Self.Java_get_i_methodID, options: [], args: [])
+                        return Int(value_java)
+                    }
+                }
+            }
+            nonisolated private static let Java_get_i_methodID = Java_class.getMethodID(name: "getI", sig: "()I")!
+            @MainActor public func a(i p_0: Int) -> Int {
+                return jniContext {
+                    let p_0_java = Int32(p_0).toJavaParameter(options: [])
+                    let f_return_java: Int32 = try! Java_peer.call(method: Self.Java_a_0_methodID, options: [], args: [p_0_java])
+                    return Int(f_return_java)
+                }
+            }
+            nonisolated private static let Java_a_0_methodID = Java_class.getMethodID(name: "a", sig: "(I)I")!
+            nonisolated public static func fromJavaObject(_ obj: JavaObjectPointer?, options: JConvertibleOptions) -> Self {
+                return .init(Java_ptr: obj!)
+            }
+            nonisolated public func toJavaObject(options: JConvertibleOptions) -> JavaObjectPointer? {
+                return Java_peer.safePointer()
+            }
+        }
+        @_cdecl("Java_BridgeKt_Swift_1P_1i")
+        public func BridgeKt_Swift_P_i(_ Java_env: JNIEnvPointer, _ Java_target: JavaObjectPointer, _ Java_iface: JavaObjectPointer) -> Int32 {
+            let peer_swift = UncheckedSendableBox(AnyBridging.fromJavaObject(Java_iface, options: []) as! any P)
+            return SkipBridge.assumeMainActorUnchecked {
+                return Int32(peer_swift.wrappedValue.i)
+            }
+        }
+        @_cdecl("Java_BridgeKt_Swift_1P_1a_10")
+        public func BridgeKt_Swift_P_a_0(_ Java_env: JNIEnvPointer, _ Java_target: JavaObjectPointer, _ Java_iface: JavaObjectPointer, _ p_0: Int32) -> Int32 {
+            let peer_swift = UncheckedSendableBox(AnyBridging.fromJavaObject(Java_iface, options: []) as! any P)
+            return SkipBridge.assumeMainActorUnchecked {
+                let p_0_swift = Int(p_0)
+                let f_return_swift = peer_swift.wrappedValue.a(i: p_0_swift)
+                return Int32(f_return_swift)
+            }
+        }
+        @_cdecl("Java_BridgeKt_Swift_1callback_1P_1b_11")
+        public func BridgeKt_Swift_callback_P_b_1(_ Java_env: JNIEnvPointer, _ Java_target: JavaObjectPointer, _ Java_iface: JavaObjectPointer, _ f_callback: JavaObjectPointer) {
+            let f_callback_swift = SwiftClosure0.closure(forJavaObject: f_callback, options: [])! as () -> Void
+            let peer_swift = UncheckedSendableBox(AnyBridging.fromJavaObject(Java_iface, options: []) as! any P)
+            Task { @MainActor in
+                await peer_swift.wrappedValue.b()
+                f_callback_swift()
+            }
+        }
+        """, transformers: transformers)
+    }
+
+    func testInferredMainActorProtocolExtension() async throws {
+        try await check(swiftBridge: """
+        @MainActor public protocol Parent {
+        }
+        public protocol Child: Parent {
+            func a() -> Int
+        }
+        extension Child {
+            public func a() -> Int {
+                return 0
+            }
+            public func b() -> Int {
+                return 0
+            }
+        }
+        public protocol Q {
+        }
+        @MainActor extension Q {
+            public func c() -> Int {
+                return 0
+            }
+        }
+        @MainActor public protocol R {
+            func refresh()
+        }
+        extension R {
+            nonisolated public func refresh() {
+            }
+        }
+        """, kotlin: """
+        interface Parent {
+        }
+        interface Child: Parent {
+            fun a(): Int = Swift_Child_a_0(this)
+            fun b(): Int = Swift_Child_b_1(this)
+        }
+        private external fun Swift_Child_b_1(Java_iface: Child): Int
+        private external fun Swift_Child_a_0(Java_iface: Child): Int
+        interface Q {
+            fun c(): Int = Swift_Q_c_0(this)
+        }
+        private external fun Swift_Q_c_0(Java_iface: Q): Int
+        interface R {
+            fun refresh(): Unit = Swift_R_refresh_0(this)
+        }
+        private external fun Swift_R_refresh_0(Java_iface: R)
+        """, swiftBridgeSupport: """
+        @MainActor public final class Parent_BridgeImpl: Parent, BridgedFromKotlin {
+            nonisolated private static let Java_class = try! JClass(name: "Parent")
+            nonisolated public let Java_peer: JObject
+            nonisolated public required init(Java_ptr: JavaObjectPointer) {
+                Java_peer = JObject(Java_ptr)
+            }
+            nonisolated public static func fromJavaObject(_ obj: JavaObjectPointer?, options: JConvertibleOptions) -> Self {
+                return .init(Java_ptr: obj!)
+            }
+            nonisolated public func toJavaObject(options: JConvertibleOptions) -> JavaObjectPointer? {
+                return Java_peer.safePointer()
+            }
+        }
+        @MainActor public final class Child_BridgeImpl: Child, BridgedFromKotlin {
+            nonisolated private static let Java_class = try! JClass(name: "Child")
+            nonisolated public let Java_peer: JObject
+            nonisolated public required init(Java_ptr: JavaObjectPointer) {
+                Java_peer = JObject(Java_ptr)
+            }
+            @MainActor public func a() -> Int {
+                return jniContext {
+                    let f_return_java: Int32 = try! Java_peer.call(method: Self.Java_a_0_methodID, options: [], args: [])
+                    return Int(f_return_java)
+                }
+            }
+            nonisolated private static let Java_a_0_methodID = Java_class.getMethodID(name: "a", sig: "()I")!
+            nonisolated public static func fromJavaObject(_ obj: JavaObjectPointer?, options: JConvertibleOptions) -> Self {
+                return .init(Java_ptr: obj!)
+            }
+            nonisolated public func toJavaObject(options: JConvertibleOptions) -> JavaObjectPointer? {
+                return Java_peer.safePointer()
+            }
+        }
+        public final class Q_BridgeImpl: Q, BridgedFromKotlin {
+            nonisolated private static let Java_class = try! JClass(name: "Q")
+            nonisolated public let Java_peer: JObject
+            nonisolated public required init(Java_ptr: JavaObjectPointer) {
+                Java_peer = JObject(Java_ptr)
+            }
+            nonisolated public static func fromJavaObject(_ obj: JavaObjectPointer?, options: JConvertibleOptions) -> Self {
+                return .init(Java_ptr: obj!)
+            }
+            nonisolated public func toJavaObject(options: JConvertibleOptions) -> JavaObjectPointer? {
+                return Java_peer.safePointer()
+            }
+        }
+        @MainActor public final class R_BridgeImpl: R, BridgedFromKotlin {
+            nonisolated private static let Java_class = try! JClass(name: "R")
+            nonisolated public let Java_peer: JObject
+            nonisolated public required init(Java_ptr: JavaObjectPointer) {
+                Java_peer = JObject(Java_ptr)
+            }
+            @MainActor public func refresh() {
+                jniContext {
+                    try! Java_peer.call(method: Self.Java_refresh_0_methodID, options: [], args: [])
+                }
+            }
+            nonisolated private static let Java_refresh_0_methodID = Java_class.getMethodID(name: "refresh", sig: "()V")!
+            nonisolated public static func fromJavaObject(_ obj: JavaObjectPointer?, options: JConvertibleOptions) -> Self {
+                return .init(Java_ptr: obj!)
+            }
+            nonisolated public func toJavaObject(options: JConvertibleOptions) -> JavaObjectPointer? {
+                return Java_peer.safePointer()
+            }
+        }
+        @_cdecl("Java_BridgeKt_Swift_1Child_1a_10")
+        public func BridgeKt_Swift_Child_a_0(_ Java_env: JNIEnvPointer, _ Java_target: JavaObjectPointer, _ Java_iface: JavaObjectPointer) -> Int32 {
+            let peer_swift = UncheckedSendableBox(AnyBridging.fromJavaObject(Java_iface, options: []) as! any Child)
+            return SkipBridge.assumeMainActorUnchecked {
+                let f_return_swift = peer_swift.wrappedValue.a()
+                return Int32(f_return_swift)
+            }
+        }
+        @_cdecl("Java_BridgeKt_Swift_1Child_1b_11")
+        public func BridgeKt_Swift_Child_b_1(_ Java_env: JNIEnvPointer, _ Java_target: JavaObjectPointer, _ Java_iface: JavaObjectPointer) -> Int32 {
+            let peer_swift = UncheckedSendableBox(AnyBridging.fromJavaObject(Java_iface, options: []) as! any Child)
+            return SkipBridge.assumeMainActorUnchecked {
+                let f_return_swift = peer_swift.wrappedValue.b()
+                return Int32(f_return_swift)
+            }
+        }
+        @_cdecl("Java_BridgeKt_Swift_1Q_1c_10")
+        public func BridgeKt_Swift_Q_c_0(_ Java_env: JNIEnvPointer, _ Java_target: JavaObjectPointer, _ Java_iface: JavaObjectPointer) -> Int32 {
+            let peer_swift = UncheckedSendableBox(AnyBridging.fromJavaObject(Java_iface, options: []) as! any Q)
+            return SkipBridge.assumeMainActorUnchecked {
+                let f_return_swift = peer_swift.wrappedValue.c()
+                return Int32(f_return_swift)
+            }
+        }
+        @_cdecl("Java_BridgeKt_Swift_1R_1refresh_10")
+        public func BridgeKt_Swift_R_refresh_0(_ Java_env: JNIEnvPointer, _ Java_target: JavaObjectPointer, _ Java_iface: JavaObjectPointer) {
+            let peer_swift = UncheckedSendableBox(AnyBridging.fromJavaObject(Java_iface, options: []) as! any R)
+            SkipBridge.assumeMainActorUnchecked {
+                peer_swift.wrappedValue.refresh()
+            }
+        }
+        """, transformers: transformers)
+    }
+
+    func testMainActorProtocolExtensionWitnesses() async throws {
+        try await check(swiftBridge: """
+        @MainActor public protocol P {
+            func refresh() async
+        }
+        extension P {
+            public func refresh() async {
+            }
+        }
+        public protocol Base {
+            @MainActor func update()
+        }
+        public protocol Sub: Base {
+        }
+        extension Sub {
+            nonisolated public func update() {
+            }
+        }
+        public protocol S {
+            @MainActor func foo()
+        }
+        extension S {
+            nonisolated public func foo() {
+            }
+        }
+        public protocol Counter: AnyObject {
+            var count: Int { get }
+        }
+        @MainActor extension Counter {
+            public var count: Int {
+                get {
+                    return 0
+                }
+                set {
+                }
+            }
+        }
+        public protocol Box: AnyObject {
+            var value: Int { get set }
+        }
+        @MainActor extension Box {
+            public var value: Int {
+                get {
+                    return 0
+                }
+                set {
+                }
+            }
+        }
+        """, kotlin: """
+        interface P {
+            suspend fun refresh(): Unit = Async.run {
+                kotlin.coroutines.suspendCoroutine { f_continuation ->
+                    Swift_callback_P_refresh_0(this) {
+                        f_continuation.resumeWith(kotlin.Result.success(Unit))
+                    }
+                }
+            }
+            fun callback_refresh(f_return_callback: () -> Unit) {
+                Task {
+                    refresh()
+                    f_return_callback()
+                }
+            }
+        }
+        private external fun Swift_callback_P_refresh_0(Java_iface: P, f_callback: () -> Unit)
+        interface Base {
+            fun update()
+        }
+        interface Sub: Base {
+            override fun update(): Unit = Swift_Sub_update_0(this)
+        }
+        private external fun Swift_Sub_update_0(Java_iface: Sub)
+        interface S {
+            fun foo(): Unit = Swift_S_foo_0(this)
+        }
+        private external fun Swift_S_foo_0(Java_iface: S)
+        interface Counter {
+            var count: Int
+                get() = Swift_Counter_count(this)
+                set(newValue) {
+                    Swift_Counter_count_set(this, newValue)
+                }
+        }
+        private external fun Swift_Counter_count(Java_iface: Counter): Int
+        private external fun Swift_Counter_count_set(Java_iface: Counter, value: Int)
+        interface Box {
+            var value: Int
+                get() = Swift_Box_value(this)
+                set(newValue) {
+                    Swift_Box_value_set(this, newValue)
+                }
+        }
+        private external fun Swift_Box_value(Java_iface: Box): Int
+        private external fun Swift_Box_value_set(Java_iface: Box, value: Int)
+        """, swiftBridgeSupport: """
+        @MainActor public final class P_BridgeImpl: P, BridgedFromKotlin {
+            nonisolated private static let Java_class = try! JClass(name: "P")
+            nonisolated public let Java_peer: JObject
+            nonisolated public required init(Java_ptr: JavaObjectPointer) {
+                Java_peer = JObject(Java_ptr)
+            }
+            @MainActor public func refresh() async {
+                await withCheckedContinuation { f_continuation in
+                    let f_return_callback: @Sendable () -> Void = {
+                        f_continuation.resume()
+                    }
+                    jniContext {
+                        let f_return_callback_java = SwiftClosure0.javaObject(for: f_return_callback, options: []).toJavaParameter(options: [])
+                        try! Java_peer.call(method: Self.Java_refresh_0_methodID, options: [], args: [f_return_callback_java])
+                    }
+                }
+            }
+            nonisolated private static let Java_refresh_0_methodID = Java_class.getMethodID(name: "callback_refresh", sig: "(Lkotlin/jvm/functions/Function0;)V")!
+            nonisolated public static func fromJavaObject(_ obj: JavaObjectPointer?, options: JConvertibleOptions) -> Self {
+                return .init(Java_ptr: obj!)
+            }
+            nonisolated public func toJavaObject(options: JConvertibleOptions) -> JavaObjectPointer? {
+                return Java_peer.safePointer()
+            }
+        }
+        public final class Base_BridgeImpl: Base, BridgedFromKotlin {
+            nonisolated private static let Java_class = try! JClass(name: "Base")
+            nonisolated public let Java_peer: JObject
+            nonisolated public required init(Java_ptr: JavaObjectPointer) {
+                Java_peer = JObject(Java_ptr)
+            }
+            @MainActor public func update() {
+                jniContext {
+                    try! Java_peer.call(method: Self.Java_update_0_methodID, options: [], args: [])
+                }
+            }
+            nonisolated private static let Java_update_0_methodID = Java_class.getMethodID(name: "update", sig: "()V")!
+            nonisolated public static func fromJavaObject(_ obj: JavaObjectPointer?, options: JConvertibleOptions) -> Self {
+                return .init(Java_ptr: obj!)
+            }
+            nonisolated public func toJavaObject(options: JConvertibleOptions) -> JavaObjectPointer? {
+                return Java_peer.safePointer()
+            }
+        }
+        public final class Sub_BridgeImpl: Sub, BridgedFromKotlin {
+            nonisolated private static let Java_class = try! JClass(name: "Sub")
+            nonisolated public let Java_peer: JObject
+            nonisolated public required init(Java_ptr: JavaObjectPointer) {
+                Java_peer = JObject(Java_ptr)
+            }
+            @MainActor public func update() {
+                jniContext {
+                    try! Java_peer.call(method: Self.Java_update_0_methodID, options: [], args: [])
+                }
+            }
+            nonisolated private static let Java_update_0_methodID = Java_class.getMethodID(name: "update", sig: "()V")!
+            nonisolated public static func fromJavaObject(_ obj: JavaObjectPointer?, options: JConvertibleOptions) -> Self {
+                return .init(Java_ptr: obj!)
+            }
+            nonisolated public func toJavaObject(options: JConvertibleOptions) -> JavaObjectPointer? {
+                return Java_peer.safePointer()
+            }
+        }
+        public final class S_BridgeImpl: S, BridgedFromKotlin {
+            nonisolated private static let Java_class = try! JClass(name: "S")
+            nonisolated public let Java_peer: JObject
+            nonisolated public required init(Java_ptr: JavaObjectPointer) {
+                Java_peer = JObject(Java_ptr)
+            }
+            @MainActor public func foo() {
+                jniContext {
+                    try! Java_peer.call(method: Self.Java_foo_0_methodID, options: [], args: [])
+                }
+            }
+            nonisolated private static let Java_foo_0_methodID = Java_class.getMethodID(name: "foo", sig: "()V")!
+            nonisolated public static func fromJavaObject(_ obj: JavaObjectPointer?, options: JConvertibleOptions) -> Self {
+                return .init(Java_ptr: obj!)
+            }
+            nonisolated public func toJavaObject(options: JConvertibleOptions) -> JavaObjectPointer? {
+                return Java_peer.safePointer()
+            }
+        }
+        public final class Counter_BridgeImpl: Counter, BridgedFromKotlin {
+            nonisolated private static let Java_class = try! JClass(name: "Counter")
+            nonisolated public let Java_peer: JObject
+            nonisolated public required init(Java_ptr: JavaObjectPointer) {
+                Java_peer = JObject(Java_ptr)
+            }
+            public var count: Int {
+                get {
+                    return jniContext {
+                        let value_java: Int32 = try! Java_peer.call(method: Self.Java_get_count_methodID, options: [], args: [])
+                        return Int(value_java)
+                    }
+                }
+            }
+            nonisolated private static let Java_get_count_methodID = Java_class.getMethodID(name: "getCount", sig: "()I")!
+            nonisolated public static func fromJavaObject(_ obj: JavaObjectPointer?, options: JConvertibleOptions) -> Self {
+                return .init(Java_ptr: obj!)
+            }
+            nonisolated public func toJavaObject(options: JConvertibleOptions) -> JavaObjectPointer? {
+                return Java_peer.safePointer()
+            }
+        }
+        public final class Box_BridgeImpl: Box, BridgedFromKotlin {
+            nonisolated private static let Java_class = try! JClass(name: "Box")
+            nonisolated public let Java_peer: JObject
+            nonisolated public required init(Java_ptr: JavaObjectPointer) {
+                Java_peer = JObject(Java_ptr)
+            }
+            public var value: Int {
+                get {
+                    return jniContext {
+                        let value_java: Int32 = try! Java_peer.call(method: Self.Java_get_value_methodID, options: [], args: [])
+                        return Int(value_java)
+                    }
+                }
+                set {
+                    jniContext {
+                        let value_java = Int32(newValue).toJavaParameter(options: [])
+                        try! Java_peer.call(method: Self.Java_set_value_methodID, options: [], args: [value_java])
+                    }
+                }
+            }
+            nonisolated private static let Java_get_value_methodID = Java_class.getMethodID(name: "getValue", sig: "()I")!
+            nonisolated private static let Java_set_value_methodID = Java_class.getMethodID(name: "setValue", sig: "(I)V")!
+            nonisolated public static func fromJavaObject(_ obj: JavaObjectPointer?, options: JConvertibleOptions) -> Self {
+                return .init(Java_ptr: obj!)
+            }
+            nonisolated public func toJavaObject(options: JConvertibleOptions) -> JavaObjectPointer? {
+                return Java_peer.safePointer()
+            }
+        }
+        @_cdecl("Java_BridgeKt_Swift_1callback_1P_1refresh_10")
+        public func BridgeKt_Swift_callback_P_refresh_0(_ Java_env: JNIEnvPointer, _ Java_target: JavaObjectPointer, _ Java_iface: JavaObjectPointer, _ f_callback: JavaObjectPointer) {
+            let f_callback_swift = SwiftClosure0.closure(forJavaObject: f_callback, options: [])! as () -> Void
+            let peer_swift = UncheckedSendableBox(AnyBridging.fromJavaObject(Java_iface, options: []) as! any P)
+            Task { @MainActor in
+                await peer_swift.wrappedValue.refresh()
+                f_callback_swift()
+            }
+        }
+        @_cdecl("Java_BridgeKt_Swift_1Sub_1update_10")
+        public func BridgeKt_Swift_Sub_update_0(_ Java_env: JNIEnvPointer, _ Java_target: JavaObjectPointer, _ Java_iface: JavaObjectPointer) {
+            let peer_swift = UncheckedSendableBox(AnyBridging.fromJavaObject(Java_iface, options: []) as! any Sub)
+            SkipBridge.assumeMainActorUnchecked {
+                peer_swift.wrappedValue.update()
+            }
+        }
+        @_cdecl("Java_BridgeKt_Swift_1S_1foo_10")
+        public func BridgeKt_Swift_S_foo_0(_ Java_env: JNIEnvPointer, _ Java_target: JavaObjectPointer, _ Java_iface: JavaObjectPointer) {
+            let peer_swift = UncheckedSendableBox(AnyBridging.fromJavaObject(Java_iface, options: []) as! any S)
+            SkipBridge.assumeMainActorUnchecked {
+                peer_swift.wrappedValue.foo()
+            }
+        }
+        @_cdecl("Java_BridgeKt_Swift_1Counter_1count")
+        public func BridgeKt_Swift_Counter_count(_ Java_env: JNIEnvPointer, _ Java_target: JavaObjectPointer, _ Java_iface: JavaObjectPointer) -> Int32 {
+            let peer_swift = AnyBridging.fromJavaObject(Java_iface, options: []) as! any Counter
+            return Int32(peer_swift.count)
+        }
+        @_cdecl("Java_BridgeKt_Swift_1Counter_1count_1set")
+        public func BridgeKt_Swift_Counter_count_set(_ Java_env: JNIEnvPointer, _ Java_target: JavaObjectPointer, _ Java_iface: JavaObjectPointer, _ value: Int32) {
+            let peer_swift = UncheckedSendableBox(AnyBridging.fromJavaObject(Java_iface, options: []) as! any Counter)
+            SkipBridge.assumeMainActorUnchecked {
+                peer_swift.wrappedValue.count = Int(value)
+            }
+        }
+        @_cdecl("Java_BridgeKt_Swift_1Box_1value")
+        public func BridgeKt_Swift_Box_value(_ Java_env: JNIEnvPointer, _ Java_target: JavaObjectPointer, _ Java_iface: JavaObjectPointer) -> Int32 {
+            let peer_swift = AnyBridging.fromJavaObject(Java_iface, options: []) as! any Box
+            return Int32(peer_swift.value)
+        }
+        @_cdecl("Java_BridgeKt_Swift_1Box_1value_1set")
+        public func BridgeKt_Swift_Box_value_set(_ Java_env: JNIEnvPointer, _ Java_target: JavaObjectPointer, _ Java_iface: JavaObjectPointer, _ value: Int32) {
+            let peer_swift = AnyBridging.fromJavaObject(Java_iface, options: []) as! any Box
+            peer_swift.value = Int(value)
+        }
+        """, transformers: transformers)
+    }
+
     func testEnum() async throws {
         try await check(swiftBridge: """
         public enum E: Int {
@@ -8411,8 +8925,9 @@ final class BridgeToKotlinTests: XCTestCase {
 
             @androidx.compose.runtime.Composable
             override fun Evaluate(context: skip.ui.ComposeContext, options: Int): kotlin.collections.List<Renderable> {
-                val rememberedcount = androidx.compose.runtime.saveable.rememberSaveable(stateSaver = context.stateSaver as androidx.compose.runtime.saveable.Saver<skip.ui.StateSupport, Any>) { androidx.compose.runtime.mutableStateOf(Swift_initState_count(Swift_peer)) }
-                Swift_syncState_count(Swift_peer, rememberedcount.value)
+                val rememberedcount = androidx.compose.runtime.saveable.rememberSaveable(stateSaver = context.stateSaver as androidx.compose.runtime.saveable.Saver<skip.ui.StateSupport?, Any>) { androidx.compose.runtime.mutableStateOf(Swift_initState_count(Swift_peer)) }
+                val supportcount = rememberedcount.value ?: Swift_initState_count(Swift_peer).also { rememberedcount.value = it }
+                Swift_syncState_count(Swift_peer, supportcount)
                 return super.Evaluate(context, options)
             }
             private external fun Swift_initState_count(Swift_peer: skip.bridge.SwiftObjectPointer): skip.ui.StateSupport
@@ -8572,8 +9087,9 @@ final class BridgeToKotlinTests: XCTestCase {
 
             @androidx.compose.runtime.Composable
             override fun Evaluate(context: skip.ui.ComposeContext, options: Int): kotlin.collections.List<Renderable> {
-                val rememberedt = androidx.compose.runtime.saveable.rememberSaveable(stateSaver = context.stateSaver as androidx.compose.runtime.saveable.Saver<skip.ui.StateSupport, Any>) { androidx.compose.runtime.mutableStateOf(Swift_initState_t(Swift_peer)) }
-                Swift_syncState_t(Swift_peer, rememberedt.value)
+                val rememberedt = androidx.compose.runtime.saveable.rememberSaveable(stateSaver = context.stateSaver as androidx.compose.runtime.saveable.Saver<skip.ui.StateSupport?, Any>) { androidx.compose.runtime.mutableStateOf(Swift_initState_t(Swift_peer)) }
+                val supportt = rememberedt.value ?: Swift_initState_t(Swift_peer).also { rememberedt.value = it }
+                Swift_syncState_t(Swift_peer, supportt)
                 return super.Evaluate(context, options)
             }
             private external fun Swift_initState_t(Swift_peer: skip.bridge.SwiftObjectPointer): skip.ui.StateSupport
@@ -8705,8 +9221,9 @@ final class BridgeToKotlinTests: XCTestCase {
 
             @androidx.compose.runtime.Composable
             override fun Evaluate(context: skip.ui.ComposeContext, options: Int): kotlin.collections.List<Renderable> {
-                val rememberedi = androidx.compose.runtime.saveable.rememberSaveable(stateSaver = context.stateSaver as androidx.compose.runtime.saveable.Saver<skip.ui.StateSupport, Any>) { androidx.compose.runtime.mutableStateOf(Swift_initState_i(Swift_peer)) }
-                Swift_syncState_i(Swift_peer, rememberedi.value)
+                val rememberedi = androidx.compose.runtime.saveable.rememberSaveable(stateSaver = context.stateSaver as androidx.compose.runtime.saveable.Saver<skip.ui.StateSupport?, Any>) { androidx.compose.runtime.mutableStateOf(Swift_initState_i(Swift_peer)) }
+                val supporti = rememberedi.value ?: Swift_initState_i(Swift_peer).also { rememberedi.value = it }
+                Swift_syncState_i(Swift_peer, supporti)
                 return super.Evaluate(context, options)
             }
             private external fun Swift_initState_i(Swift_peer: skip.bridge.SwiftObjectPointer): skip.ui.StateSupport
@@ -9005,8 +9522,9 @@ final class BridgeToKotlinTests: XCTestCase {
 
             @androidx.compose.runtime.Composable
             override fun Evaluate(context: skip.ui.ComposeContext, options: Int): kotlin.collections.List<Renderable> {
-                val rememberedfocused = androidx.compose.runtime.saveable.rememberSaveable(stateSaver = context.stateSaver as androidx.compose.runtime.saveable.Saver<skip.ui.StateSupport, Any>) { androidx.compose.runtime.mutableStateOf(Swift_initState_focused(Swift_peer)) }
-                Swift_syncState_focused(Swift_peer, rememberedfocused.value)
+                val rememberedfocused = androidx.compose.runtime.saveable.rememberSaveable(stateSaver = context.stateSaver as androidx.compose.runtime.saveable.Saver<skip.ui.StateSupport?, Any>) { androidx.compose.runtime.mutableStateOf(Swift_initState_focused(Swift_peer)) }
+                val supportfocused = rememberedfocused.value ?: Swift_initState_focused(Swift_peer).also { rememberedfocused.value = it }
+                Swift_syncState_focused(Swift_peer, supportfocused)
                 return super.Evaluate(context, options)
             }
             private external fun Swift_initState_focused(Swift_peer: skip.bridge.SwiftObjectPointer): skip.ui.StateSupport
@@ -9118,8 +9636,9 @@ final class BridgeToKotlinTests: XCTestCase {
 
             @androidx.compose.runtime.Composable
             override fun Evaluate(context: skip.ui.ComposeContext, options: Int): kotlin.collections.List<Renderable> {
-                val rememberedi = androidx.compose.runtime.saveable.rememberSaveable(stateSaver = context.stateSaver as androidx.compose.runtime.saveable.Saver<skip.ui.StateSupport, Any>) { androidx.compose.runtime.mutableStateOf(Swift_initState_i(Swift_peer)) }
-                Swift_syncState_i(Swift_peer, rememberedi.value)
+                val rememberedi = androidx.compose.runtime.saveable.rememberSaveable(stateSaver = context.stateSaver as androidx.compose.runtime.saveable.Saver<skip.ui.StateSupport?, Any>) { androidx.compose.runtime.mutableStateOf(Swift_initState_i(Swift_peer)) }
+                val supporti = rememberedi.value ?: Swift_initState_i(Swift_peer).also { rememberedi.value = it }
+                Swift_syncState_i(Swift_peer, supporti)
                 return super.Evaluate(context, options)
             }
             private external fun Swift_initState_i(Swift_peer: skip.bridge.SwiftObjectPointer): skip.ui.StateSupport
@@ -9231,8 +9750,9 @@ final class BridgeToKotlinTests: XCTestCase {
 
             @androidx.compose.runtime.Composable
             override fun Evaluate(context: skip.ui.ComposeContext, options: Int): kotlin.collections.List<Renderable> {
-                val rememberedvalue = androidx.compose.runtime.saveable.rememberSaveable(stateSaver = context.stateSaver as androidx.compose.runtime.saveable.Saver<skip.ui.AppStorageSupport, Any>) { androidx.compose.runtime.mutableStateOf(Swift_initState_value(Swift_peer)) }
-                Swift_syncState_value(Swift_peer, rememberedvalue.value)
+                val rememberedvalue = androidx.compose.runtime.saveable.rememberSaveable(stateSaver = context.stateSaver as androidx.compose.runtime.saveable.Saver<skip.ui.AppStorageSupport?, Any>) { androidx.compose.runtime.mutableStateOf(Swift_initState_value(Swift_peer)) }
+                val supportvalue = rememberedvalue.value ?: Swift_initState_value(Swift_peer).also { rememberedvalue.value = it }
+                Swift_syncState_value(Swift_peer, supportvalue)
                 return super.Evaluate(context, options)
             }
             private external fun Swift_initState_value(Swift_peer: skip.bridge.SwiftObjectPointer): skip.ui.AppStorageSupport
@@ -9526,8 +10046,9 @@ final class BridgeToKotlinTests: XCTestCase {
 
             @androidx.compose.runtime.Composable
             override fun Evaluate(content: skip.ui.View, context: skip.ui.ComposeContext, options: Int): kotlin.collections.List<Renderable> {
-                val rememberedcount = androidx.compose.runtime.saveable.rememberSaveable(stateSaver = context.stateSaver as androidx.compose.runtime.saveable.Saver<skip.ui.StateSupport, Any>) { androidx.compose.runtime.mutableStateOf(Swift_initState_count(Swift_peer)) }
-                Swift_syncState_count(Swift_peer, rememberedcount.value)
+                val rememberedcount = androidx.compose.runtime.saveable.rememberSaveable(stateSaver = context.stateSaver as androidx.compose.runtime.saveable.Saver<skip.ui.StateSupport?, Any>) { androidx.compose.runtime.mutableStateOf(Swift_initState_count(Swift_peer)) }
+                val supportcount = rememberedcount.value ?: Swift_initState_count(Swift_peer).also { rememberedcount.value = it }
+                Swift_syncState_count(Swift_peer, supportcount)
                 return super.Evaluate(content, context, options)
             }
             private external fun Swift_initState_count(Swift_peer: skip.bridge.SwiftObjectPointer): skip.ui.StateSupport
@@ -9705,8 +10226,9 @@ final class BridgeToKotlinTests: XCTestCase {
 
             @androidx.compose.runtime.Composable
             override fun Evaluate(content: skip.ui.View, context: skip.ui.ComposeContext, options: Int): kotlin.collections.List<Renderable> {
-                val rememberedt = androidx.compose.runtime.saveable.rememberSaveable(stateSaver = context.stateSaver as androidx.compose.runtime.saveable.Saver<skip.ui.StateSupport, Any>) { androidx.compose.runtime.mutableStateOf(Swift_initState_t(Swift_peer)) }
-                Swift_syncState_t(Swift_peer, rememberedt.value)
+                val rememberedt = androidx.compose.runtime.saveable.rememberSaveable(stateSaver = context.stateSaver as androidx.compose.runtime.saveable.Saver<skip.ui.StateSupport?, Any>) { androidx.compose.runtime.mutableStateOf(Swift_initState_t(Swift_peer)) }
+                val supportt = rememberedt.value ?: Swift_initState_t(Swift_peer).also { rememberedt.value = it }
+                Swift_syncState_t(Swift_peer, supportt)
                 return super.Evaluate(content, context, options)
             }
             private external fun Swift_initState_t(Swift_peer: skip.bridge.SwiftObjectPointer): skip.ui.StateSupport
@@ -9839,8 +10361,9 @@ final class BridgeToKotlinTests: XCTestCase {
 
             @androidx.compose.runtime.Composable
             override fun Evaluate(context: skip.ui.ComposeContext, options: Int): kotlin.collections.List<Renderable> {
-                val rememberedcount = androidx.compose.runtime.saveable.rememberSaveable(stateSaver = context.stateSaver as androidx.compose.runtime.saveable.Saver<skip.ui.StateSupport, Any>) { androidx.compose.runtime.mutableStateOf(Swift_initState_count(Swift_peer)) }
-                Swift_syncState_count(Swift_peer, rememberedcount.value)
+                val rememberedcount = androidx.compose.runtime.saveable.rememberSaveable(stateSaver = context.stateSaver as androidx.compose.runtime.saveable.Saver<skip.ui.StateSupport?, Any>) { androidx.compose.runtime.mutableStateOf(Swift_initState_count(Swift_peer)) }
+                val supportcount = rememberedcount.value ?: Swift_initState_count(Swift_peer).also { rememberedcount.value = it }
+                Swift_syncState_count(Swift_peer, supportcount)
                 return super.Evaluate(context, options)
             }
             private external fun Swift_initState_count(Swift_peer: skip.bridge.SwiftObjectPointer): skip.ui.StateSupport
@@ -10037,6 +10560,7 @@ final class BridgeToKotlinTests: XCTestCase {
         #endif
         """, kotlin: """
         internal open class C: skip.lib.SwiftProjecting {
+            @Suppress("INAPPLICABLE_JVM_NAME") @get:JvmName("getI")
             internal val i: Int
 
             internal constructor(i: Int) {
@@ -10045,6 +10569,7 @@ final class BridgeToKotlinTests: XCTestCase {
 
             open fun finalize(): Unit = doSomething()
 
+            @Suppress("INAPPLICABLE_JVM_NAME") @JvmName("f")
             internal open fun f(): Unit = doSomething()
 
             override fun Swift_projection(options: Int): () -> Any = Swift_projectionImpl(options)
@@ -10096,6 +10621,90 @@ final class BridgeToKotlinTests: XCTestCase {
         @_cdecl("Java_C_Swift_1projectionImpl")
         public func C_Swift_projectionImpl(_ Java_env: JNIEnvPointer, _ Java_target: JavaObjectPointer, _ options: Int32) -> JavaObjectPointer {
             let projection = C.fromJavaObject(Java_target, options: JConvertibleOptions(rawValue: Int(options)))
+            let factory: () -> Any = { projection }
+            return SwiftClosure0.javaObject(for: factory, options: [])!
+        }
+        """, transformers: transformers)
+    }
+
+    func testIfSkipBlockStaticMembers() async throws {
+        // Kotlin appends the module name to the JVM names of internal members, including those of companion objects,
+        // so compiled Swift can't find them by name without @JvmName
+        try await check(swiftBridge: """
+        #if SKIP
+        final class Platform {
+            static var count = 0
+
+            static func start(onEvent: @escaping (Int) -> Void) {
+                onEvent(count)
+            }
+        }
+        #endif
+        """, kotlin: """
+        internal class Platform: skip.lib.SwiftProjecting {
+
+            override fun Swift_projection(options: Int): () -> Any = Swift_projectionImpl(options)
+            private external fun Swift_projectionImpl(options: Int): () -> Any
+
+            companion object {
+                @Suppress("INAPPLICABLE_JVM_NAME") @get:JvmName("getCount") @set:JvmName("setCount")
+                internal var count = 0
+
+                @Suppress("INAPPLICABLE_JVM_NAME") @JvmName("start")
+                internal fun start(onEvent: (Int) -> Unit): Unit = onEvent(count)
+            }
+        }
+        """, swiftBridgeSupport: """
+        final class Platform: BridgedFromKotlin, BridgedFinalClass {
+            nonisolated private static let Java_class = try! JClass(name: "Platform")
+            nonisolated let Java_peer: JObject
+            nonisolated required init(Java_ptr: JavaObjectPointer) {
+                Java_peer = JObject(Java_ptr)
+            }
+            init() {
+                Java_peer = jniContext {
+                    let ptr = try! Self.Java_class.create(ctor: Self.Java_constructor_methodID, options: [], args: [])
+                    return JObject(ptr)
+                }
+            }
+            nonisolated private static let Java_constructor_methodID = Java_class.getMethodID(name: "<init>", sig: "()V")!
+            nonisolated private static let Java_Companion_class = try! JClass(name: "Platform$Companion")
+            nonisolated private static let Java_Companion = JObject(Java_class.getStatic(field: Java_class.getStaticFieldID(name: "Companion", sig: "LPlatform$Companion;")!, options: []))
+            nonisolated static func fromJavaObject(_ obj: JavaObjectPointer?, options: JConvertibleOptions) -> Self {
+                return .init(Java_ptr: obj!)
+            }
+            nonisolated func toJavaObject(options: JConvertibleOptions) -> JavaObjectPointer? {
+                return Java_peer.safePointer()
+            }
+
+            static var count: Int {
+                get {
+                    return jniContext {
+                        let value_java: Int32 = try! Java_Companion.call(method: Java_Companion_get_count_methodID, options: [], args: [])
+                        return Int(value_java)
+                    }
+                }
+                set {
+                    jniContext {
+                        let value_java = Int32(newValue).toJavaParameter(options: [])
+                        try! Java_Companion.call(method: Java_Companion_set_count_methodID, options: [], args: [value_java])
+                    }
+                }
+            }
+            nonisolated private static let Java_Companion_get_count_methodID = Java_Companion_class.getMethodID(name: "getCount", sig: "()I")!
+            nonisolated private static let Java_Companion_set_count_methodID = Java_Companion_class.getMethodID(name: "setCount", sig: "(I)V")!
+
+            static func start(onEvent p_0: @escaping (Int) -> Void) {
+                jniContext {
+                    let p_0_java = SwiftClosure1.javaObject(for: p_0, options: [])!.toJavaParameter(options: [])
+                    try! Java_Companion.call(method: Java_Companion_start_0_methodID, options: [], args: [p_0_java])
+                }
+            }
+            nonisolated private static let Java_Companion_start_0_methodID = Java_Companion_class.getMethodID(name: "start", sig: "(Lkotlin/jvm/functions/Function1;)V")!
+        }
+        @_cdecl("Java_Platform_Swift_1projectionImpl")
+        public func Platform_Swift_projectionImpl(_ Java_env: JNIEnvPointer, _ Java_target: JavaObjectPointer, _ options: Int32) -> JavaObjectPointer {
+            let projection = Platform.fromJavaObject(Java_target, options: JConvertibleOptions(rawValue: Int(options)))
             let factory: () -> Any = { projection }
             return SwiftClosure0.javaObject(for: factory, options: [])!
         }
@@ -10156,6 +10765,7 @@ final class BridgeToKotlinTests: XCTestCase {
             private external fun Swift_projectionImpl(options: Int): () -> Any
         }
         internal class HelloComposer: ContentComposer, skip.lib.SwiftProjecting {
+            @Suppress("INAPPLICABLE_JVM_NAME") @get:JvmName("getMessage")
             internal val message: String
 
             @Composable
@@ -10307,6 +10917,7 @@ final class BridgeToKotlinTests: XCTestCase {
             private external fun Swift_projectionImpl(options: Int): () -> Any
         }
         internal class HelloView: View, skip.lib.SwiftProjecting {
+            @Suppress("INAPPLICABLE_JVM_NAME") @get:JvmName("getCount") @set:JvmName("setCount")
             internal var count: Int
                 get() = _count.wrappedValue
                 set(newValue) {

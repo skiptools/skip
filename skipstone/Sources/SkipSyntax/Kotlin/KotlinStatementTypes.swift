@@ -1807,6 +1807,7 @@ final class KotlinFunctionDeclaration: KotlinStatement, KotlinMemberDeclaration 
     var hasAsyncExplicitReturn = false
     var suppressSideEffects = false
     var isGenerated = false
+    var testArgumentsProviderName: String?
     var functionType: TypeSignature {
         return attributes.apply(toFunction: .function(parameters.map(\.signature), returnType, apiFlags, nil))
     }
@@ -1879,6 +1880,7 @@ final class KotlinFunctionDeclaration: KotlinStatement, KotlinMemberDeclaration 
 
     static func translate(statement: FunctionDeclaration, translator: KotlinTranslator) -> KotlinFunctionDeclaration {
         let kstatement = KotlinFunctionDeclaration(statement: statement)
+        kstatement.testArgumentsProviderName = statement.testArgumentsProviderName
         kstatement.isOptionalInit = statement.isOptionalInit
         kstatement.modifiers = statement.modifiers
         kstatement.generics = statement.generics.resolvingSelf(in: statement)
@@ -2594,7 +2596,7 @@ final class KotlinInterfaceDeclaration: KotlinStatement {
                     return true
                 }
             } else if let originalFunctionDeclaration = originalMembers[i] as? KotlinFunctionDeclaration, let functionDeclaration = member as? KotlinFunctionDeclaration {
-                if originalFunctionDeclaration.isStatic == functionDeclaration.isStatic && originalFunctionDeclaration.name == functionDeclaration.name && originalFunctionDeclaration.functionType == functionDeclaration.functionType {
+                if originalFunctionDeclaration.isStatic == functionDeclaration.isStatic && originalFunctionDeclaration.name == functionDeclaration.name && originalFunctionDeclaration.functionType.isSameFunctionType(as: functionDeclaration.functionType) {
                     member.ensureLeadingNewlines(originalMembers[i].leadingNewlines)
                     originalMembers[i] = member
                     return true

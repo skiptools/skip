@@ -1116,17 +1116,42 @@ extension KotlinVariableDeclaration {
     }
 
     /// Return the annotation necessary to prevent the Kotlin compiler from mangling the name of this variable.
-    func preventJVMNameManglingAnnotation(name: String? = nil, isFunction: Bool = false) -> String? {
+    ///
+    /// - Parameter isMember: Whether this is a type member that compiled Swift accesses by its JVM name.
+    func preventJVMNameManglingAnnotation(name: String? = nil, isFunction: Bool = false, isMember: Bool = false) -> String? {
+        let isWriteable = apiFlags.options.contains(.writeable)
         // The Kotlin compiler appends a hash to the names of functions using unsigned parameters
-        guard propertyType.isUnsigned, apiFlags.options.contains(.writeable) && (modifiers.setVisibility == .default || modifiers.setVisibility >= .public) else {
+        var isSetterMangled = propertyType.isUnsigned && isWriteable && (modifiers.setVisibility == .default || modifiers.setVisibility >= .public)
+        var isGetterMangled = false
+        if isMember && !isFunction {
+            // ...and the module name to the names of the accessors of internal members
+            isGetterMangled = modifiers.visibility.isKotlinInternalMember
+            let setVisibility = modifiers.setVisibility == .default ? modifiers.visibility : modifiers.setVisibility
+            isSetterMangled = isSetterMangled || (isWriteable && setVisibility.isKotlinInternalMember)
+        }
+        guard isGetterMangled || isSetterMangled else {
             return nil
         }
         // Interface members and their overrides need to suppress INAPPLICABLE_JVM_NAME, so do for all
         if isFunction {
             return "@Suppress(\"INAPPLICABLE_JVM_NAME\") @JvmName(\"\(name ?? propertyName.setterName)\")"
-        } else {
-            return "@Suppress(\"INAPPLICABLE_JVM_NAME\") @set:JvmName(\"\(name ?? propertyName.setterName)\")"
         }
+        var annotations = ["@Suppress(\"INAPPLICABLE_JVM_NAME\")"]
+        if isGetterMangled {
+            annotations.append("@get:JvmName(\"\(propertyName.getterName)\")")
+        }
+        if isSetterMangled {
+            annotations.append("@set:JvmName(\"\(name ?? propertyName.setterName)\")")
+        }
+        return annotations.joined(separator: " ")
+    }
+}
+
+extension Modifiers.Visibility {
+    /// Whether a type member with this visibility is `internal` in Kotlin, which makes the Kotlin compiler append the
+    /// module name to its JVM name. See `Modifiers.kotlinMemberString`.
+    var isKotlinInternalMember: Bool {
+        return self == .default || self == .internal || self == .fileprivate
     }
 }
 
@@ -1207,9 +1232,12 @@ extension KotlinFunctionDeclaration {
     }
 
     /// Return the annotation necessary to prevent the Kotlin compiler from mangling the name of this function.
-    func preventJVMNameManglingAnnotation(name: String? = nil) -> String? {
-        // The Kotlin compiler appends a hash to the names of functions using unsigned parameters
-        guard parameters.contains(where: { $0.declaredType.isUnsigned }) else {
+    ///
+    /// - Parameter isMember: Whether this is a type member that compiled Swift calls by its JVM name.
+    func preventJVMNameManglingAnnotation(name: String? = nil, isMember: Bool = false) -> String? {
+        // The Kotlin compiler appends a hash to the names of functions using unsigned parameters, and the module name
+        // to the names of internal members
+        guard parameters.contains(where: { $0.declaredType.isUnsigned }) || (isMember && modifiers.visibility.isKotlinInternalMember) else {
             return nil
         }
         let name = name ?? self.name
@@ -1290,6 +1318,17 @@ extension KotlinSyntaxNode {
 }
 
 extension TypeSignature {
+    /// Whether this function type matches the given one, ignoring `@MainActor`.
+    ///
+    /// Codebase info adds the `@MainActor` flag to the members of main actor-isolated types, but a declared type only has it when the member is explicitly annotated. A requirement and its witness can also differ in isolation.
+    func isSameFunctionType(as declaredType: TypeSignature) -> Bool {
+        var apiFlags = self.apiFlags
+        apiFlags.options.remove(.mainActor)
+        var declaredAPIFlags = declaredType.apiFlags
+        declaredAPIFlags.options.remove(.mainActor)
+        return withAPIFlags(apiFlags) == declaredType.withAPIFlags(declaredAPIFlags)
+    }
+
     func callbackClosureType(apiFlags: APIFlags, kotlin: Bool) -> TypeSignature {
         let isThrows = apiFlags.throwsType != .none
         let throwsParameterType: TypeSignature = kotlin ? .named("Throwable", []).asOptional(true) : .javaObjectPointer.asOptional(true)

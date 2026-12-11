@@ -25,10 +25,8 @@ jobs:
         include:
           # fails with error redefinition of module 'ELFKitC'
           #- os: 'macos-15-intel'
-          #  xcode: '16.4'
 
           - os: 'macos-26'
-            xcode: '26.0'
 
           - os: 'ubuntu-24.04'
 
@@ -45,13 +43,9 @@ jobs:
           # need to fetch tags so we know the most recent version
           fetch-tags: true
 
-      - name: Setup Xcode
+      - name: Setup iOS simulators
         if: ${{ startsWith(matrix.os, 'macos-') }}
         run: |
-          # set only on macOS: on Linux the empty Xcode path makes Swift Build fail to load toolchains
-          export DEVELOPER_DIR=/Applications/Xcode_${{ matrix.xcode }}.app/Contents/Developer
-          echo "DEVELOPER_DIR=${DEVELOPER_DIR}" >> $GITHUB_ENV
-
           # workaround for failure to find iOS 26 simulator
           # https://github.com/actions/runner-images/issues/12862#issuecomment-3239326872
           xcrun simctl list || true
