@@ -157,6 +157,38 @@ jobs:
           distribution: 'temurin'
           java-version: '21'
 
+      # Maven Central rate limits GitHub-hosted runners with HTTP 429 errors. This init script makes
+      # Gradle look up Google's artifacts (androidx, etc.) on google() and everything else on Google's
+      # Maven Central mirror before trying the settings repositories the build declares, which stay as
+      # fallbacks. Copied from the "Configure Maven Central mirror" step of setup-skip/action.yml in
+      # https://github.com/skiptools/actions, which this job doesn't use because it tests the skip
+      # binary built by build-plugin; keep the two in sync.
+      - name: "Configure Maven Central mirror"
+        run: |
+          init_script="${GRADLE_USER_HOME:-${HOME}/.gradle}/init.d/skip-maven-central-mirror.init.gradle"
+          mkdir -p "$(dirname "${init_script}")"
+          cat > "${init_script}" <<'EOF'
+          def mirrorUrl = 'https://maven-central.storage-download.googleapis.com/maven2/'
+          def addFirstRepositories = { repos ->
+              repos.google {
+                  name = 'GoogleFirst'
+                  content { includeGroupByRegex(/(androidx|com\.android|com\.google\.android|com\.google\.firebase|com\.google\.testing\.platform)(\..*)?/) }
+              }
+              repos.maven { name = 'MavenCentralMirror'; url = mirrorUrl }
+          }
+          beforeSettings { settings ->
+              addFirstRepositories(settings.pluginManagement.repositories)
+              addFirstRepositories(settings.dependencyResolutionManagement.repositories)
+          }
+          settingsEvaluated { settings ->
+              // Gradle only falls back to the Plugin Portal when a build declares no plugin repositories
+              def plugins = settings.pluginManagement.repositories
+              if (plugins.every { it.name in ['GoogleFirst', 'MavenCentralMirror'] }) {
+                  plugins.gradlePluginPortal()
+              }
+          }
+          EOF
+
       - name: "Install Host Toolchain prerequisites"
         if: runner.os == 'Linux'
         run: |
