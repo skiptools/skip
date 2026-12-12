@@ -104,6 +104,209 @@ final class AndroidSwiftUIImportTests: XCTestCase {
         XCTAssertEqual(AndroidSwiftUIImports.scratchPath(packagePath: root.path, configuredPath: root.appendingPathComponent("legacy").path), root.appendingPathComponent("legacy/swiftui-imports").path)
     }
 
+    /// `skip android test` builds the original package, so it must go through a mirror with the generated aliases.
+    /// Builds on the host with a stand-in skip-fuse-ui: macOS has a real SwiftUI, so check module names, not canImport.
+    func testOriginalPackageBuildsThroughAliasedMirror() throws {
+        let root = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        func write(_ contents: String, _ path: String) throws {
+            let url = root.appendingPathComponent(path)
+            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try contents.write(to: url, atomically: true, encoding: .utf8)
+        }
+        try write("""
+        // swift-tools-version: 6.1
+        import PackageDescription
+        let package = Package(name: "skip-fuse-ui", products: [.library(name: "SkipFuseUI", targets: ["SkipFuseUI", "SwiftUI"])],
+            targets: [.target(name: "SkipFuseUI"), .target(name: "SwiftUI", dependencies: ["SkipFuseUI"])])
+        """, "skip-fuse-ui/Package.swift")
+        try write("public struct Text { public init(_ s: String) {} }", "skip-fuse-ui/Sources/SkipFuseUI/Text.swift")
+        try write("@_exported import SkipFuseUI", "skip-fuse-ui/Sources/SwiftUI/SwiftUI.swift")
+        // No products: SwiftPM applies aliases here only because a test target reaches Consumer.
+        try write("""
+        // swift-tools-version: 6.1
+        import PackageDescription
+        let package = Package(name: "App", dependencies: [.package(path: "../skip-fuse-ui")], targets: [
+            .target(name: "Consumer", dependencies: [.product(name: "SkipFuseUI", package: "skip-fuse-ui")]),
+            .target(name: "Other"),
+            .testTarget(name: "ConsumerTests", dependencies: ["Consumer"]),
+        ])
+        """, "app/Package.swift")
+        try write("import SwiftUI\nfunc make() { _ = Text(\"x\") }", "app/Sources/Consumer/Consumer.swift")
+        try write("public let other = 1", "app/Sources/Other/Other.swift")
+        try write("@testable import Consumer", "app/Tests/ConsumerTests/ConsumerTests.swift")
+
+        let app = root.appendingPathComponent("app")
+        let mirror = try XCTUnwrap(AndroidSwiftUIImports.mirrorPackage(packagePath: app.path))
+        XCTAssertEqual(try AndroidSwiftUIImports.mirrorPackage(packagePath: mirror), nil, "the mirror already has the aliases")
+        let scratch = try XCTUnwrap(AndroidSwiftUIImports.scratchPath(packagePath: app.path, configuredPath: nil))
+        XCTAssertEqual(scratch, app.appendingPathComponent(".build/swiftui-imports").path)
+
+        var environment = ProcessInfo.processInfo.environment
+        environment["TARGET_OS_ANDROID"] = "1"
+        func build() throws -> Set<String> {
+            _ = try TSCBasic.Process.checkNonZeroExit(
+                arguments: ["/usr/bin/env", "swift", "build", "--build-tests", "--package-path", mirror, "--scratch-path", scratch],
+                environmentBlock: .init(environment))
+            let modules = FileManager.default.enumerator(atPath: scratch)?.compactMap { $0 as? String }
+                .filter { $0.hasSuffix(".swiftmodule") }.map { URL(fileURLWithPath: $0).lastPathComponent } ?? []
+            return Set(modules)
+        }
+        var modules = try build()
+        XCTAssertTrue(modules.contains("SkipCompatibilitySwiftUI.swiftmodule"), "\(modules)")
+        XCTAssertFalse(modules.contains("SwiftUI.swiftmodule"), "\(modules)")
+        // Recompiling an unrelated target after the compatibility module exists must not reintroduce the unaliased name.
+        try write("public let other = 2", "app/Sources/Other/Other.swift")
+        modules = try build()
+        XCTAssertFalse(modules.contains("SwiftUI.swiftmodule"), "\(modules)")
+    }
+
+    func testMirrorPreservesNamedLocalDependencies() throws {
+        let root = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        try write("""
+        // swift-tools-version: 6.1
+        import PackageDescription
+        let package = Package(name: "Dependency", products: [.library(name: "Value", targets: ["Value"])],
+            targets: [.target(name: "Value")])
+        """, to: root.appendingPathComponent("dependency/Package.swift"))
+        try write("public let value = 42", to: root.appendingPathComponent("dependency/Sources/Value/Value.swift"))
+        let app = root.appendingPathComponent("app")
+        try write("""
+        // swift-tools-version: 6.1
+        import PackageDescription
+        let package = Package(name: "App", products: [.library(name: "Consumer", targets: ["Consumer"])],
+            dependencies: [.package(name: "CustomDep", path: "../dependency")], targets: [
+                .target(name: "SkipFuseUI"),
+                .target(name: "Consumer", dependencies: ["SkipFuseUI", .product(name: "Value", package: "CustomDep")])
+            ])
+        """, to: app.appendingPathComponent("Package.swift"))
+        try write("public struct Text {}", to: app.appendingPathComponent("Sources/SkipFuseUI/Text.swift"))
+        try write("import Value\npublic let answer = value", to: app.appendingPathComponent("Sources/Consumer/Consumer.swift"))
+        let mirror = try XCTUnwrap(AndroidSwiftUIImports.mirrorPackage(packagePath: app.path))
+        try build(packagePath: mirror, scratchPath: app.appendingPathComponent(".build/swiftui-imports").path)
+    }
+
+    func testMirrorRebasesRelativeSourceControlDependencies() throws {
+        let root = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let dependency = try makeGitDependency(in: root)
+        let app = try makeGitConsumer(in: root, location: "../" + dependency.lastPathComponent)
+        let mirror = try XCTUnwrap(AndroidSwiftUIImports.mirrorPackage(packagePath: app.path))
+        try build(packagePath: mirror, scratchPath: app.appendingPathComponent(".build/swiftui-imports").path)
+    }
+
+    func testMirrorSharesNewResolvedFileWithOriginalPackage() throws {
+        let root = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let dependency = try makeGitDependency(in: root)
+        let app = try makeGitConsumer(in: root, location: dependency.absoluteString)
+        let mirror = try XCTUnwrap(AndroidSwiftUIImports.mirrorPackage(packagePath: app.path))
+        let scratch = app.appendingPathComponent(".build/swiftui-imports").path
+        try build(packagePath: mirror, scratchPath: scratch)
+        let resolved = app.appendingPathComponent("Package.resolved")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: resolved.path), "The first mirrored build must save pins in the original package")
+        _ = try TSCBasic.Process.checkNonZeroExit(arguments: ["/usr/bin/env", "swift", "package", "--package-path", app.path, "--scratch-path", scratch, "resolve"])
+        XCTAssertEqual(try AndroidSwiftUIImports.mirrorPackage(packagePath: app.path), mirror)
+        let mirrorResolved = URL(fileURLWithPath: mirror).appendingPathComponent("Package.resolved")
+        XCTAssertEqual(try FileManager.default.destinationOfSymbolicLink(atPath: mirrorResolved.path), resolved.path)
+        XCTAssertEqual(try Data(contentsOf: mirrorResolved), try Data(contentsOf: resolved))
+    }
+
+    func testMirrorReconcilesLegacyResolvedFiles() throws {
+        let root = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        try write("// SkipFuseUI", to: root.appendingPathComponent("Package.swift"))
+        let mirror = try XCTUnwrap(AndroidSwiftUIImports.mirrorPackage(packagePath: root.path))
+        let mirrorResolved = URL(fileURLWithPath: mirror).appendingPathComponent("Package.resolved")
+        let resolved = root.appendingPathComponent("Package.resolved")
+        if (try? FileManager.default.destinationOfSymbolicLink(atPath: mirrorResolved.path)) != nil {
+            try FileManager.default.removeItem(at: mirrorResolved)
+        }
+        try write("mirror pins", to: mirrorResolved)
+        _ = try AndroidSwiftUIImports.mirrorPackage(packagePath: root.path)
+        XCTAssertEqual(try String(contentsOf: resolved, encoding: .utf8), "mirror pins", "Migrate existing pins when the original has no lockfile")
+
+        // Once the original has its own pins, they take precedence over a legacy mirror's file.
+        try FileManager.default.removeItem(at: mirrorResolved)
+        try write("stale mirror pins", to: mirrorResolved)
+        try write("original pins", to: resolved)
+        XCTAssertEqual(try AndroidSwiftUIImports.mirrorPackage(packagePath: root.path), mirror)
+        XCTAssertEqual(try FileManager.default.destinationOfSymbolicLink(atPath: mirrorResolved.path), resolved.path)
+        XCTAssertEqual(try String(contentsOf: mirrorResolved, encoding: .utf8), "original pins")
+    }
+
+    func testLocalPathsAddendumPreservesRequirementsAndRemoteLocations() throws {
+        let manifest = """
+        // swift-tools-version: 5.9
+        import PackageDescription
+        let package = Package(name: "Example", dependencies: [
+            .package(name: "CustomDep", path: "../dependency"),
+            .package(url: "../range", "1.2.3"..<"2.0.0"),
+            .package(url: "../exact", exact: "1.2.3"),
+            .package(url: "../branch", branch: "stable"),
+            .package(url: "../revision", revision: "abc123"),
+            .package(name: "CustomSource", url: "../named", from: "1.2.3"),
+            .package(url: "https://example.com/remote.git", from: "1.0.0"),
+            .package(url: "git@example.com:ssh.git", branch: "main"),
+            .package(url: "file:///tmp/file.git", from: "1.0.0"),
+            .package(url: "/tmp/absolute.git", from: "1.0.0"),
+            .package(path: "/tmp/local"),
+        ])
+        """
+        let originalPath = "/original/package"
+        let expected = manifest.replacingOccurrences(of: "../", with: originalPath + "/../")
+        let actual = manifest + AndroidSwiftUIImports.localPathsAddendum(originalPath: originalPath)
+        XCTAssertEqual(try dumpPackage(expected, android: true)["dependencies"] as? NSArray,
+                       try dumpPackage(actual, android: true)["dependencies"] as? NSArray)
+    }
+
+    private func write(_ contents: String, to url: URL) throws {
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try contents.write(to: url, atomically: true, encoding: .utf8)
+    }
+
+    private func build(packagePath: String, scratchPath: String) throws {
+        var environment = ProcessInfo.processInfo.environment
+        environment["TARGET_OS_ANDROID"] = "1"
+        _ = try TSCBasic.Process.checkNonZeroExit(
+            arguments: ["/usr/bin/env", "swift", "build", "--package-path", packagePath, "--scratch-path", scratchPath],
+            environmentBlock: .init(environment))
+    }
+
+    private func makeGitDependency(in root: URL) throws -> URL {
+        let dependency = root.appendingPathComponent("skip-fuse-ui")
+        try write("""
+        // swift-tools-version: 6.1
+        import PackageDescription
+        let package = Package(name: "skip-fuse-ui", products: [.library(name: "SkipFuseUI", targets: ["SkipFuseUI"])],
+            targets: [.target(name: "SkipFuseUI")])
+        """, to: dependency.appendingPathComponent("Package.swift"))
+        try write("public let value = 42", to: dependency.appendingPathComponent("Sources/SkipFuseUI/Value.swift"))
+        for arguments in [["init"], ["add", "."], ["commit", "-m", "Initial"], ["tag", "1.0.0"]] {
+            _ = try TSCBasic.Process.checkNonZeroExit(arguments: [
+                "/usr/bin/env", "git", "-C", dependency.path,
+                "-c", "user.name=Skip Tests", "-c", "user.email=tests@example.invalid",
+                "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null", "-c", "init.templateDir=",
+            ] + arguments)
+        }
+        return dependency
+    }
+
+    private func makeGitConsumer(in root: URL, location: String) throws -> URL {
+        let app = root.appendingPathComponent("app")
+        try write("""
+        // swift-tools-version: 6.1
+        import PackageDescription
+        let package = Package(name: "App", products: [.library(name: "Consumer", targets: ["Consumer"])],
+            dependencies: [.package(url: \(location.debugDescription), from: "1.0.0")], targets: [
+                .target(name: "Consumer", dependencies: [.product(name: "SkipFuseUI", package: "skip-fuse-ui")])
+            ])
+        """, to: app.appendingPathComponent("Package.swift"))
+        try write("import SkipFuseUI\npublic let answer = value", to: app.appendingPathComponent("Sources/Consumer/Consumer.swift"))
+        return app
+    }
+
     private func temporaryDirectory() throws -> URL {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
@@ -111,6 +314,10 @@ final class AndroidSwiftUIImportTests: XCTestCase {
     }
 
     private func dumpTargets(_ manifest: String, android: Bool) throws -> [[String: Any]] {
+        try XCTUnwrap(dumpPackage(manifest, android: android)["targets"] as? [[String: Any]])
+    }
+
+    private func dumpPackage(_ manifest: String, android: Bool) throws -> [String: Any] {
         let root = try temporaryDirectory()
         defer { try? FileManager.default.removeItem(at: root) }
         try manifest.write(to: root.appendingPathComponent("Package.swift"), atomically: true, encoding: .utf8)
@@ -120,7 +327,6 @@ final class AndroidSwiftUIImportTests: XCTestCase {
             arguments: ["/usr/bin/env", "swift", "package", "--package-path", root.path, "dump-package"],
             environmentBlock: .init(environment)
         )
-        let json = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(output.utf8)) as? [String: Any])
-        return try XCTUnwrap(json["targets"] as? [[String: Any]])
+        return try XCTUnwrap(JSONSerialization.jsonObject(with: Data(output.utf8)) as? [String: Any])
     }
 }
