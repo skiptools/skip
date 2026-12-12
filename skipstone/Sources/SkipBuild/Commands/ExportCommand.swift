@@ -371,6 +371,12 @@ Build and export the Skip modules defined in the Package.swift, with libraries e
                 }
             }.get()
 
+            // Like `skip plugin`, export the Gradle plugin from the `skip` that SwiftPM resolved for the project when
+            // it's a different release than this one, so the export uses the same plugin as the project's own builds
+            if isAppProject, let resolvedSkip = ResolvedSkipTool.forHandoff(packagePath: self.project, builtProductsDir: nil, environment: ProcessInfo.processInfo.environment) {
+                try await exportSkipGradlePluginBuild(from: resolvedSkip, exportRoot: projectOutputFolder.asURL, out: out)
+            }
+
             let projectExportZip = outputFolderAbsolute.appending(components: ["\(moduleName)-project.zip"])
             // zip would otherwise update a zip left by a previous export in place, keeping files that are no longer
             // exported, such as the buildSrc stand-in plugin that older versions of Skip exported
@@ -524,6 +530,60 @@ Build and export the Skip modules defined in the Package.swift, with libraries e
             let fileURL = buildURL.appendingPathComponent(file.path)
             try fm.createDirectory(at: fileURL.deletingLastPathComponent(), withIntermediateDirectories: true)
             try file.contents.write(to: fileURL, atomically: false, encoding: .utf8)
+        }
+    }
+
+    /// Replace the exported `skip-gradle` plugin build with the one that the given resolved `skip` writes, keeping
+    /// this `skip`'s plugin build when that fails (such as when the resolved `skip` predates the `skip plugin` command)
+    func exportSkipGradlePluginBuild(from resolvedSkip: ResolvedSkipTool, exportRoot: URL, out: MessageQueue) async throws {
+        let fm = FileManager.default
+        let message = "Export Gradle plugin from skip \(resolvedSkip.version)"
+        // `skip plugin` writes the plugin build to DERIVED_SOURCES_DIR/skip-gradle; use a temporary folder so that a
+        // failure leaves the plugin build that was already exported in place
+        let derivedSourcesURL = fm.temporaryDirectory.appendingPathComponent("skip-export-plugin-" + UUID().uuidString, isDirectory: true)
+        defer { try? fm.removeItem(at: derivedSourcesURL) }
+        let pluginBuildURL = derivedSourcesURL.appendingPathComponent(Self.standaloneSkipGradlePluginBuildFolder, isDirectory: true)
+
+        do {
+            // with --fail-fast, run() throws the failure rather than returning it
+            _ = try await run(with: out, message, [resolvedSkip.path, "plugin", "--no-prebuild", "--package-path", project], additionalEnvironment: [
+                "DERIVED_SOURCES_DIR": derivedSourcesURL.path,
+                ResolvedSkipTool.handoffEnvironmentKey: "1",
+            ], resultHandler: { result in
+                if case .success = result {
+                    return (result, MessageBlock(status: .pass, message))
+                }
+                return (result, MessageBlock(status: .warn, "\(message) failed, so exporting the Gradle plugin from skip \(skipVersion) instead"))
+            }).get()
+        } catch {
+            return // the result handler reported the failure
+        }
+        do {
+            try ResolvedSkipTool.checkPluginBuild(at: pluginBuildURL)
+        } catch {
+            await out.yield(MessageBlock(status: .warn, "skip \(resolvedSkip.version) did not write a complete Gradle plugin, so exporting the Gradle plugin from skip \(skipVersion) instead: \(error.localizedDescription)"))
+            return
+        }
+
+        // `skip plugin` writes read-only files, but the exported project is the user's to edit
+        try Self.makeFilesWritable(in: pluginBuildURL)
+
+        let exportedPluginBuildURL = exportRoot.appendingPathComponent(Self.standaloneSkipGradlePluginBuildFolder, isDirectory: true)
+        if fm.fileExists(atPath: exportedPluginBuildURL.path) {
+            try fm.removeItem(at: exportedPluginBuildURL)
+        }
+        try fm.copyItem(at: pluginBuildURL, to: exportedPluginBuildURL)
+    }
+
+    /// Adds owner write permission to the files in the given folder
+    static func makeFilesWritable(in folder: URL) throws {
+        let fm = FileManager.default
+        for subpath in try fm.subpathsOfDirectory(atPath: folder.path) {
+            let path = folder.appendingPathComponent(subpath).path
+            let attributes = try fm.attributesOfItem(atPath: path)
+            if attributes[.type] as? FileAttributeType == .typeRegular, let permissions = attributes[.posixPermissions] as? Int {
+                try fm.setAttributes([.posixPermissions: permissions | 0o200], ofItemAtPath: path)
+            }
         }
     }
 
