@@ -415,6 +415,32 @@ struct TypeInferenceContext {
         }
     }
 
+    /// Whether a reference with the given resolved signature converts a synchronous main actor function to the expected async function type.
+    ///
+    /// Swift converts with a thunk that hops to the main actor. Skip relies on async functions to dispatch themselves, so callers of
+    /// the converted value won't hop, and the synchronous function would run on the caller's dispatcher.
+    func isMainActorToAsyncConversion(name: String, signature: TypeSignature, match: APIMatch, expecting: TypeSignature) -> Bool {
+        let expectedType = expecting.asTypealiased(nil).withoutOptionality()
+        guard case .function(_, _, let expectedFlags, _) = expectedType, expectedFlags.options.contains(.async) else {
+            return false
+        }
+        let sourceType = signature.asTypealiased(nil).withoutOptionality()
+        guard case .function(_, _, let sourceTypeFlags, _) = sourceType else {
+            return false
+        }
+        // A function declaration's match describes the function itself, but a variable's match describes its getter,
+        // so for a function-typed value we only consult the function type
+        var sourceFlags = sourceTypeFlags.options
+        if match.declarationType == .functionDeclaration {
+            // We match function references by name alone, so we may have picked the wrong overload
+            if codebaseInfo?.isOverloadedFunction(name: name, declaringType: match.memberOf?.declaringType) == true {
+                return false
+            }
+            sourceFlags.formUnion(match.apiFlags.options)
+        }
+        return sourceFlags.contains(.mainActor) && !sourceFlags.contains(.async)
+    }
+
     /// Return the signatures of the subscripts matching the given parameters.
     ///
     /// The match on the parameter types will attempt to allow for unknown types. The returned signatures may be different than the returned `APIMatch.signatures` due to optional chaining.

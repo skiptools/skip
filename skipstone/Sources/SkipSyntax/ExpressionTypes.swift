@@ -331,6 +331,11 @@ final class BinaryOperator: Expression {
         case .cast:
             let type = (rhs as? TypeLiteral)?.literal ?? expecting
             lhs.inferTypes(context: context, expecting: type)
+            if op.symbol != "as" {
+                // Runtime type checks and casts don't convert function types
+                (lhs as? Identifier)?.isMainActorToAsyncConversion = false
+                (lhs as? MemberAccess)?.isMainActorToAsyncConversion = false
+            }
             rhs.inferTypes(context: context, expecting: .none)
             resultType = op.symbol == "is" ? .bool : type
         case .range:
@@ -977,9 +982,11 @@ final class Identifier: Expression, APICallExpression {
     override func inferTypes(context: TypeInferenceContext, expecting: TypeSignature) -> TypeInferenceContext {
         // Don't output availability messages here if this is part of a function call. There could be other
         // identifier matches. The function call node will have more type information
+        isMainActorToAsyncConversion = false
         if let (signature, match) = context.identifier(name, messagesNode: isCalledAsFunction ? nil : self) {
             identifierType = signature
             apiMatch = match
+            isMainActorToAsyncConversion = !isCalledAsFunction && context.isMainActorToAsyncConversion(name: name, signature: signature, match: match, expecting: expecting)
         }
         if let generics, !generics.isEmpty {
             if identifierType == .none {
@@ -996,6 +1003,9 @@ final class Identifier: Expression, APICallExpression {
     }
 
     private var identifierType: TypeSignature = .none
+
+    /// Whether this references a synchronous main actor function that is being converted to an async function type.
+    fileprivate(set) var isMainActorToAsyncConversion = false
 
     override var inferredType: TypeSignature {
         return identifierType
@@ -1521,9 +1531,11 @@ final class MemberAccess: Expression, APICallExpression, MemberAccessExpression 
         }
         // Don't output availability messages here if this is part of a function call. There could be other
         // member matches. The function call node will have more type information
+        isMainActorToAsyncConversion = false
         if let (signature, match) = context.member(member, in: baseType, messagesNode: isCalledAsFunction ? nil : self) {
             memberType = signature
             apiMatch = match
+            isMainActorToAsyncConversion = !isCalledAsFunction && context.isMainActorToAsyncConversion(name: member, signature: signature, match: match, expecting: expecting)
             if let generics, !generics.isEmpty {
                 memberType = memberType.withGenerics(generics)
             }
@@ -1558,6 +1570,9 @@ final class MemberAccess: Expression, APICallExpression, MemberAccessExpression 
     }
 
     private var memberType: TypeSignature = .none
+
+    /// Whether this references a synchronous main actor function that is being converted to an async function type.
+    fileprivate(set) var isMainActorToAsyncConversion = false
 
     override var inferredType: TypeSignature {
         return memberType

@@ -1241,6 +1241,9 @@ final class KotlinIdentifier: KotlinExpression, KotlinMainActorTargeting, Kotlin
         kexpression.isLocalOrSelfIdentifier = expression.isLocalOrSelfIdentifier
         kexpression.isModuleNameFor = expression.isModuleNameFor.resolvingSelf(in: expression)
         kexpression.isCalledAsFunction = expression.isCalledAsFunction
+        if expression.isMainActorToAsyncConversion {
+            kexpression.messages.append(.kotlinMainActorToAsyncConversion(kexpression, source: translator.syntaxTree.source))
+        }
         if expression.inferredType.isFunction {
             kexpression.isFunctionReference = !expression.isLocalOrSelfIdentifier && !expression.isCalledAsFunction && translator.codebaseInfo?.isFunctionName(expression.name, in: expression.owningTypeDeclaration?.signature) == true
         } else if expression.inferredType.isMetaType && expression.apiMatch?.declarationType == .typealiasDeclaration {
@@ -1892,6 +1895,9 @@ final class KotlinMemberAccess: KotlinExpression, KotlinMainActorTargeting, Kotl
             kexpression.messages.append(.kotlinMemberAccessUnknownBaseType(expression, source: translator.syntaxTree.source, member: expression.member))
         } else if expression.inferredType.isOptional, expression.member == "none" || expression.member == "some" {
             kexpression.messages.append(.kotlinOptionalNoneSome(expression, source: translator.syntaxTree.source))
+        }
+        if expression.isMainActorToAsyncConversion {
+            kexpression.messages.append(.kotlinMainActorToAsyncConversion(kexpression, source: translator.syntaxTree.source))
         }
         kexpression.generics = expression.generics?.map { $0.resolvingSelf(in: expression) }
         kexpression.apiMatch = expression.apiMatch

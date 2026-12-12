@@ -459,6 +459,15 @@ public final class CodebaseInfo {
             }
         }
 
+        /// Whether more than one function with the given name is declared in the given type, or at the top level if `declaringType` is `nil`.
+        ///
+        /// Function references are matched by name alone, so when this is true we can't be sure which overload a reference means.
+        func isOverloadedFunction(name: String, declaringType: TypeSignature?) -> Bool {
+            let declaringTypeName = declaringType?.asMetaType(false).name
+            let functions = global.lookup(name: name).filter { $0.declarationType == .functionDeclaration && $0.declaringType?.asMetaType(false).name == declaringTypeName }
+            return functions.count > 1
+        }
+
         /// Return API information for the given identifier.
         func matchIdentifier(name: String, moduleName: String? = nil) -> APIMatch? {
             let key = ContextMatchKey(name: name, moduleName: moduleName)
