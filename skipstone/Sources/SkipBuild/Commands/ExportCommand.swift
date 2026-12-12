@@ -621,7 +621,9 @@ repositories {
 // in Android/app/build.gradle.kts.
 // ----------------------------------------------------------------
 import java.util.Properties
+import org.gradle.api.Action
 import org.gradle.api.GradleException
+import org.gradle.api.artifacts.VersionCatalogsExtension
 import org.gradle.kotlin.dsl.withGroovyBuilder
 
 // Empty marker extension so the user's `skip { }` block compiles. Mirrors
@@ -676,6 +678,29 @@ project.withGroovyBuilder {
                 }
             }
         }
+    }
+}
+
+// Raise the app's compileSdk to the catalog's android-sdk-compilePlatform
+// minor level (e.g., 37 -> 37.1), as the upstream plugin does.
+val catalogCompilePlatform = project.extensions.findByType(VersionCatalogsExtension::class.java)
+    ?.find("libs")?.orElse(null)
+    ?.findVersion("android-sdk-compilePlatform")?.orElse(null)
+    ?.requiredVersion?.split(".")
+val catalogCompileSdk = catalogCompilePlatform?.getOrNull(0)?.toIntOrNull()
+val catalogCompileSdkMinor = catalogCompilePlatform?.getOrNull(1)?.toIntOrNull()
+if (catalogCompileSdk != null && catalogCompileSdkMinor != null && catalogCompileSdkMinor > 0) {
+    val raiseCompileSdkMinor = Action<Any> {
+        withGroovyBuilder {
+            val compileSdk = getProperty("compileSdk") as Int?
+            val compileSdkMinor = getProperty("compileSdkMinor") as Int?
+            if (compileSdk == catalogCompileSdk && compileSdkMinor == null) {
+                setProperty("compileSdkMinor", catalogCompileSdkMinor)
+            }
+        }
+    }
+    project.extensions.getByName("androidComponents").withGroovyBuilder {
+        "finalizeDsl"(raiseCompileSdkMinor)
     }
 }
 
