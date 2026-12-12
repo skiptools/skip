@@ -128,7 +128,12 @@ extension XCGradleHarness where Self : XCTestCase {
                     args += [gradleArgument]
                 }
 
-                let (output, parseResults) = try await driver.launchGradleProcess(in: dir, module: baseModuleName, actions: actions, arguments: args, environment: env, info: info, maxMemory: maxMemory, exitHandler: { result in
+                // set SKIP_GRADLE_RERUN_TASKS=NO to compile only the changed modules; the test task still runs because its old results are removed and the build cache is off
+                let incrementalBuild = ["NO", "no", "false", "0"].contains(env["SKIP_GRADLE_RERUN_TASKS"] ?? "YES")
+                let dependencyChange = incrementalBuild ? GradleDriver.checkDependencySourceHashes(projectFolder: dir, actions: actions) : nil
+                let rerunTasks = dependencyChange != .unchanged
+
+                let (output, parseResults) = try await driver.launchGradleProcess(in: dir, module: baseModuleName, actions: actions, arguments: args, environment: env, info: info, maxMemory: maxMemory, noBuildCache: incrementalBuild, rerunTasks: rerunTasks, exitHandler: { result in
                     // do not fail on non-zero exit code because we want to be able to parse the test results first
                     testProcessResult = result
                 })
@@ -156,6 +161,10 @@ extension XCGradleHarness where Self : XCTestCase {
                     // the absense of any test data probably indicates some sort of mis-configuration or else a build failure
                     if testSuites.isEmpty {
                         XCTFail("No tests were run; this may indicate an issue with running the tests on \(deviceID ?? "Robolectric"). See the test output and Report Navigator log for details.")
+                    } else if case .changed(let hashes, let url) = dependencyChange {
+                        // the dependency modules compiled, so the next run can be incremental
+                        try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+                        try? hashes.write(to: url)
                     }
                     failedTests = reportTestResults(testSuites, dir).map(\.fullName)
                 } else {

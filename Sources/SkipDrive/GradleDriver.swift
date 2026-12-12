@@ -292,6 +292,52 @@ public struct GradleDriver {
         return components[connectedIndex + 1]
     }
 
+    /// How the dependency modules changed since the last run of the same actions
+    package enum DependencyChange: Equatable {
+        /// compile only the changed modules
+        case unchanged
+        /// compile all modules again, then save the hashes
+        case changed(hashes: Data, url: URL)
+        /// a dependency module has no `.sourcehash` file, so compile all modules again
+        case unknown
+    }
+
+    package static func checkDependencySourceHashes(projectFolder: URL, actions: [String]) -> DependencyChange {
+        // incremental Kotlin compilation fails after a change in a linked dependency module ("Unresolved reference"), so compile everything again then
+        let url = projectFolder.appendingPathComponent(".build/\(actions.joined(separator: "-")).dependencies.sourcehash") // each build variant compiles separately
+        guard let hashes = dependencySourceHashes(projectFolder: projectFolder) else {
+            print("Compiling all modules again because a dependency module has no .sourcehash file")
+            return .unknown
+        }
+        if hashes == (try? Data(contentsOf: url)) {
+            return .unchanged
+        }
+        print("Compiling all modules again because a dependency module changed")
+        return .changed(hashes: hashes, url: url)
+    }
+
+    /// The contents of the `.sourcehash` files of the dependency modules that are linked into the Gradle project, such as SkipLib, or nil if one is missing
+    static func dependencySourceHashes(projectFolder: URL) -> Data? {
+        let fm = FileManager.default
+        guard let names = try? fm.contentsOfDirectory(atPath: projectFolder.path) else {
+            return nil
+        }
+        var hashes = Data()
+        for name in names.sorted() {
+            let moduleURL = projectFolder.appendingPathComponent(name)
+            // the module of the tests is a folder, and each dependency module is a link to the skipstone output of its own package
+            guard (try? fm.destinationOfSymbolicLink(atPath: moduleURL.path)) != nil else {
+                continue
+            }
+            let hashesURL = moduleURL.resolvingSymlinksInPath().deletingLastPathComponent().appendingPathComponent(".\(name).sourcehash")
+            guard let moduleHashes = try? Data(contentsOf: hashesURL) else {
+                return nil
+            }
+            hashes += Data(name.utf8) + moduleHashes
+        }
+        return hashes
+    }
+
     public static func unitTestResultFolderName(forConnectedResultFiles resultFiles: [URL]) -> String {
         guard let variant = resultFiles.compactMap(connectedResultVariant(for:)).first else {
             return "testDebugUnitTest"
