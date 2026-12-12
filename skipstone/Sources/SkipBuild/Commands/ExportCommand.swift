@@ -347,7 +347,8 @@ Build and export the Skip modules defined in the Package.swift, with libraries e
             let projectOutputBaseFolder = outputFolderAbsolute.appending(components: ["project"])
             let projectOutputFolder = projectOutputBaseFolder.appending(components: [moduleName])
 
-            await outputOptions.monitor(with: out, "Export project \(moduleName)", resultHandler: { result in
+            // stop on failure rather than archive a partially exported project
+            try await outputOptions.monitor(with: out, "Export project \(moduleName)", resultHandler: { result in
                 return (result, MessageBlock(status: result?.messageStatusAny, "Export project for \(moduleName)"))
             }) { log in
                 if fs.exists(projectOutputFolder) || fs.isDirectory(projectOutputFolder) {
@@ -366,20 +367,24 @@ Build and export the Skip modules defined in the Package.swift, with libraries e
                     let projectURL = URL(fileURLWithPath: self.project)
                     try Self.extendExportWithAndroidScaffold(
                         projectURL: projectURL,
-                        exportRoot: projectOutputFolder.asURL,
-                        appModuleName: moduleName)
+                        exportRoot: projectOutputFolder.asURL)
                 }
-            }
+            }.get()
 
             let projectExportZip = outputFolderAbsolute.appending(components: ["\(moduleName)-project.zip"])
+            // zip would otherwise update a zip left by a previous export in place, keeping files that are no longer
+            // exported, such as the buildSrc stand-in plugin that older versions of Skip exported
+            if fs.isFile(projectExportZip) {
+                try fs.removeFileTree(projectExportZip)
+            }
 
             try await zipFolder(with: out, message: "Archive project source \(projectExportZip.asURL.lastPathComponent)", zipFile: projectExportZip.asURL, folder: projectOutputFolder.asURL)
             createdURLs.append(projectExportZip.asURL)
 
             // When `--validate-export` is set, unpack the zip into a private
             // temp folder and run `gradle assembleDebug` to prove the export
-            // truly stands alone (no Skip CLI, no `skip-build-plugin`
-            // dependency). The temp folder is removed on success.
+            // truly stands alone (no Skip CLI). The temp folder is removed on
+            // success.
             if isAppProject && self.validateExport {
                 try await self.validateExportedProjectZip(
                     zipFile: projectExportZip.asURL,
@@ -429,26 +434,25 @@ Build and export the Skip modules defined in the Package.swift, with libraries e
     /// project build standalone without the Skip CLI.
     ///
     /// Approach (does NOT modify `Android/app/build.gradle.kts`):
+    ///   * `skip-gradle/` gets a copy of the same Gradle plugin build
+    ///     that `skip plugin` writes for normal builds, so that
+    ///     `id("skip-build-plugin")` in `Android/app/build.gradle.kts` applies
+    ///     the same plugin as a normal build, rather than a stand-in that can
+    ///     drift from it (see https://github.com/skiptools/skip/issues/805).
     ///   * `Android/settings.gradle.kts` is replaced with a copy of the
     ///     transpiled root's `settings.gradle.kts` whose `project(":X").projectDir`
     ///     paths are rewritten to point one directory up (because the Android/
     ///     folder lives next to the transpiled modules in the export). The
     ///     `:app` project is then included so the Android app builds against
-    ///     the transpiled libraries as plain Gradle projects.
-    ///   * `Android/buildSrc/` is generated with a precompiled-script plugin
-    ///     `skip-build-plugin.gradle.kts`. Gradle's `kotlin-dsl` plugin
-    ///     registers it as a project plugin with id `skip-build-plugin`, the
-    ///     same id requested by `Android/app/build.gradle.kts`. The plugin
-    ///     reads `Skip.env` and applies the manifest placeholder /
-    ///     applicationId / versionCode / versionName / module dependency
-    ///     wiring that the upstream skip-build-plugin does at runtime.
+    ///     the transpiled libraries as plain Gradle projects, along with the
+    ///     `skip-gradle` plugin build.
     ///   * `Android/gradle.properties` gets a JVM heap bump appended so the
     ///     Kotlin compile of the transpiled SkipUI module fits in memory.
     ///
     /// Sensitive files (`keystore.jks`, `keystore.properties`), Gradle's local
     /// cache (`build/`, `.gradle/`), and any prior `skip-export/` output are
     /// filtered out of the copy.
-    static func extendExportWithAndroidScaffold(projectURL: URL, exportRoot: URL, appModuleName: String) throws {
+    static func extendExportWithAndroidScaffold(projectURL: URL, exportRoot: URL) throws {
         let fm = FileManager.default
         let androidSrcURL = projectURL.appendingPathComponent("Android", isDirectory: true)
         let androidDstURL = exportRoot.appendingPathComponent("Android", isDirectory: true)
@@ -463,9 +467,8 @@ Build and export the Skip modules defined in the Package.swift, with libraries e
         }
         try fm.copyItem(at: androidSrcURL, to: androidDstURL, traverseLinks: true, excludeNames: standaloneExportAndroidExcludes)
 
-        // Copy Skip.env into the export root so the registered
-        // skip-build-plugin precompiled script can read it via
-        // `rootDir.parentFile` from inside Android/.
+        // Copy Skip.env into the export root, where skip-build-plugin reads
+        // it via `rootDir.resolve("..")` from inside Android/.
         let skipEnvSrcURL = projectURL.appendingPathComponent("Skip.env")
         if fm.fileExists(atPath: skipEnvSrcURL.path) {
             let skipEnvDstURL = exportRoot.appendingPathComponent("Skip.env")
@@ -474,6 +477,8 @@ Build and export the Skip modules defined in the Package.swift, with libraries e
             }
             try fm.copyItem(at: skipEnvSrcURL, to: skipEnvDstURL)
         }
+
+        try writeStandaloneSkipGradlePluginBuild(exportRoot: exportRoot)
 
         // Rewrite Android/settings.gradle.kts to use the transpiled root's
         // settings, with project paths shifted up one directory plus an
@@ -487,11 +492,6 @@ Build and export the Skip modules defined in the Package.swift, with libraries e
             let androidSettingsURL = androidDstURL.appendingPathComponent("settings.gradle.kts")
             try standaloneSettings.write(to: androidSettingsURL, atomically: false, encoding: .utf8)
         }
-
-        // Drop a buildSrc-based skip-build-plugin into the export so the
-        // unchanged `id("skip-build-plugin")` request in Android/app/build.gradle.kts
-        // resolves to a precompiled script plugin local to the project.
-        try writeStandaloneSkipBuildPluginBuildSrc(androidRoot: androidDstURL)
 
         // Bump the JVM heap in Android/gradle.properties so subsequent
         // gradle invocations (including --validate-export) have enough
@@ -508,10 +508,29 @@ Build and export the Skip modules defined in the Package.swift, with libraries e
         "keystore.jks", "keystore.properties",
     ]
 
+    /// The folder in the export root, next to `Android/` and the transpiled
+    /// modules, that holds the exported copy of the `skip-gradle` plugin
+    /// build. It can't collide with a transpiled module, because Swift module
+    /// names can't contain hyphens, and it stays out of the app's `Android/`
+    /// folder.
+    static let standaloneSkipGradlePluginBuildFolder = "skip-gradle"
+
+    /// Write the same `skip-gradle` plugin build that `skip plugin` writes
+    /// for normal builds into the export root.
+    static func writeStandaloneSkipGradlePluginBuild(exportRoot: URL) throws {
+        let fm = FileManager.default
+        let buildURL = exportRoot.appendingPathComponent(standaloneSkipGradlePluginBuildFolder, isDirectory: true)
+        for file in skipGradlePluginBuildFiles {
+            let fileURL = buildURL.appendingPathComponent(file.path)
+            try fm.createDirectory(at: fileURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try file.contents.write(to: fileURL, atomically: false, encoding: .utf8)
+        }
+    }
+
     /// Transform the transpiled root's settings.gradle.kts into the form the
     /// standalone Android/ folder needs: shift the `file("X")` project paths
     /// up one directory (since Android/ lives below the transpiled root in
-    /// the export) and tack on the `:app` include.
+    /// the export) and tack on the `:app` include and the Skip Gradle plugins.
     static func standaloneAndroidSettings(transpiledSettings: String) -> String {
         // Each transpiled module declares
         //   project(":X").projectDir = file("X")
@@ -527,36 +546,16 @@ Build and export the Skip modules defined in the Package.swift, with libraries e
         // ---- Skip standalone export: include the Android :app module ----
         include(":app")
         project(":app").projectDir = file("app")
+
+        // Provide skip-build-plugin, the same Gradle plugin that normal Skip builds use
+        includeBuild("../\(standaloneSkipGradlePluginBuildFolder)")
+        // Substitute this build's projects for skip-build-plugin's
+        // "<package>:<module>" dependency on the transpiled app module, as
+        // normal Skip builds do for the included transpiled build
+        includeBuild(".")
+
         """
         return content
-    }
-
-    /// Create `Android/buildSrc/` so that Gradle's `kotlin-dsl` plugin
-    /// registers a precompiled script plugin named `skip-build-plugin` that
-    /// satisfies the `id("skip-build-plugin")` reference in the project's
-    /// `Android/app/build.gradle.kts`. The generated plugin reads Skip.env
-    /// directly and applies the same applicationId / versionCode /
-    /// versionName / manifestPlaceholders / module dependency wiring that
-    /// the Skip-CLI-provided skip-build-plugin does at runtime.
-    static func writeStandaloneSkipBuildPluginBuildSrc(androidRoot: URL) throws {
-        let fm = FileManager.default
-        let buildSrcURL = androidRoot.appendingPathComponent("buildSrc", isDirectory: true)
-
-        // If the user already has a buildSrc/ folder, do not overwrite it —
-        // their own conventions belong there. The skip-build-plugin id will
-        // not resolve in that case, which is a clear signal to the user.
-        if fm.fileExists(atPath: buildSrcURL.path) {
-            return
-        }
-
-        let pluginsDir = buildSrcURL.appendingPathComponent("src/main/kotlin", isDirectory: true)
-        try fm.createDirectory(at: pluginsDir, withIntermediateDirectories: true)
-
-        let buildGradleKts = buildSrcURL.appendingPathComponent("build.gradle.kts")
-        try standaloneBuildSrcBuildGradleContent.write(to: buildGradleKts, atomically: false, encoding: .utf8)
-
-        let pluginScript = pluginsDir.appendingPathComponent("skip-build-plugin.gradle.kts")
-        try standaloneSkipBuildPluginScriptContent.write(to: pluginScript, atomically: false, encoding: .utf8)
     }
 
     /// Append a higher JVM heap setting to `Android/gradle.properties` so
@@ -579,137 +578,6 @@ Build and export the Skip modules defined in the Package.swift, with libraries e
         let updated = existing + separator + standaloneGradlePropertiesAppendix
         try updated.write(to: gradlePropertiesURL, atomically: false, encoding: .utf8)
     }
-
-    /// `buildSrc/build.gradle.kts` — enables Gradle's Kotlin DSL precompiled
-    /// script plugin mechanism. Nothing else is needed; the kotlin-dsl
-    /// plugin handles compilation and registration.
-    static let standaloneBuildSrcBuildGradleContent: String = """
-// Generated by `skip export` to register the local
-// `skip-build-plugin` precompiled script plugin.
-plugins {
-    `kotlin-dsl`
-}
-
-repositories {
-    mavenCentral()
-    google()
-    gradlePluginPortal()
-}
-"""
-
-    /// `buildSrc/src/main/kotlin/skip-build-plugin.gradle.kts` — Gradle's
-    /// kotlin-dsl plugin compiles this into a project plugin with id
-    /// `skip-build-plugin` (the script name minus the `.gradle.kts` suffix).
-    /// This is the same id that `Android/app/build.gradle.kts` requests via
-    /// `id("skip-build-plugin")`, so no edits to that file are needed.
-    ///
-    /// The script avoids depending on AGP types by configuring the
-    /// `android {}` extension through `withGroovyBuilder`; the user's
-    /// build.gradle.kts lists `alias(libs.plugins.android.application)` ahead
-    /// of `id("skip-build-plugin")`, so AGP has already registered its
-    /// extension by the time this plugin's body runs.
-    static let standaloneSkipBuildPluginScriptContent: String = """
-// ----------------------------------------------------------------
-// Local stand-in for the `skip-build-plugin` shipped with the Skip CLI.
-// Generated by `skip export` so the exported project builds on a host
-// without Skip installed; functionally equivalent to SkipBuildPlugin in
-// skipstone's PluginCommand.swift, but reads Skip.env directly without
-// invoking the Skip toolchain.
-//
-// The script name registers this as a precompiled script plugin with id
-// `skip-build-plugin`, satisfying the `id("skip-build-plugin")` request
-// in Android/app/build.gradle.kts.
-// ----------------------------------------------------------------
-import java.util.Properties
-import org.gradle.api.Action
-import org.gradle.api.GradleException
-import org.gradle.api.artifacts.VersionCatalogsExtension
-import org.gradle.kotlin.dsl.withGroovyBuilder
-
-// Empty marker extension so the user's `skip { }` block compiles. Mirrors
-// the SkipBuildExtension type defined by the upstream plugin.
-interface SkipBuildExtension
-extensions.create("skip", SkipBuildExtension::class.java)
-
-val skipEnv = Properties().apply {
-    val skipEnvFile = rootDir.parentFile.resolve("Skip.env")
-    require(skipEnvFile.isFile) {
-        "Required Skip.env file is missing at ${skipEnvFile}"
-    }
-    skipEnvFile.reader(Charsets.UTF_8).use(::load)
-    // Skip.env uses xcconfig `//` line comments; java.util.Properties
-    // parses them as a single empty key, so drop it.
-    remove("//")
-}
-
-fun lookupSkipEnv(key: String): String =
-    skipEnv.getProperty(key)
-        ?: System.getProperty("SKIP_${key}")
-        ?: throw GradleException(
-            "Required key '${key}' is not set in Skip.env or system property SKIP_${key}")
-
-// `android { namespace = group as String }` in the user's build.gradle.kts
-// requires `group` to be the Android package name.
-project.group = lookupSkipEnv("ANDROID_PACKAGE_NAME")
-
-// AGP's android {} extension is registered before this precompiled plugin
-// is applied (the app build.gradle.kts lists com.android.application before
-// `id("skip-build-plugin")` in its plugins block), so we can configure it
-// immediately using the Groovy builder DSL to avoid a compile-time
-// dependency on AGP types in buildSrc.
-//
-// Note: precompiled script plugins delegate properties through the
-// script class, so `withGroovyBuilder` must be called on the project
-// explicitly rather than through the implicit receiver.
-project.withGroovyBuilder {
-    getProperty("android").withGroovyBuilder {
-        getProperty("defaultConfig").withGroovyBuilder {
-            val applicationId = (skipEnv.getProperty("ANDROID_APPLICATION_ID")
-                ?: lookupSkipEnv("PRODUCT_BUNDLE_IDENTIFIER")).replace("-", "_")
-            setProperty("applicationId", applicationId)
-            setProperty("versionCode", lookupSkipEnv("CURRENT_PROJECT_VERSION").toInt())
-            setProperty("versionName", lookupSkipEnv("MARKETING_VERSION"))
-            getProperty("manifestPlaceholders").withGroovyBuilder {
-                for ((rawKey, rawValue) in skipEnv) {
-                    val key = rawKey.toString()
-                    if (key.isNotBlank()) {
-                        setProperty(key, rawValue.toString())
-                    }
-                }
-            }
-        }
-    }
-}
-
-// Raise the app's compileSdk to the catalog's android-sdk-compilePlatform
-// minor level (e.g., 37 -> 37.1), as the upstream plugin does.
-val catalogCompilePlatform = project.extensions.findByType(VersionCatalogsExtension::class.java)
-    ?.find("libs")?.orElse(null)
-    ?.findVersion("android-sdk-compilePlatform")?.orElse(null)
-    ?.requiredVersion?.split(".")
-val catalogCompileSdk = catalogCompilePlatform?.getOrNull(0)?.toIntOrNull()
-val catalogCompileSdkMinor = catalogCompilePlatform?.getOrNull(1)?.toIntOrNull()
-if (catalogCompileSdk != null && catalogCompileSdkMinor != null && catalogCompileSdkMinor > 0) {
-    val raiseCompileSdkMinor = Action<Any> {
-        withGroovyBuilder {
-            val compileSdk = getProperty("compileSdk") as Int?
-            val compileSdkMinor = getProperty("compileSdkMinor") as Int?
-            if (compileSdk == catalogCompileSdk && compileSdkMinor == null) {
-                setProperty("compileSdkMinor", catalogCompileSdkMinor)
-            }
-        }
-    }
-    project.extensions.getByName("androidComponents").withGroovyBuilder {
-        "finalizeDsl"(raiseCompileSdkMinor)
-    }
-}
-
-dependencies {
-    // The transpiled app module is included as a sibling project; see
-    // `include(":<PRODUCT_NAME>")` in ../settings.gradle.kts.
-    add("implementation", project(":${lookupSkipEnv("PRODUCT_NAME")}"))
-}
-"""
 
     /// Appended (via last-write-wins property semantics) to `Android/gradle.properties`
     /// so the Kotlin compile in `gradle assembleDebug` has enough heap for the

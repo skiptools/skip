@@ -94,20 +94,11 @@ struct PluginCommand: MessageCommand, ToolOptionsCommand {
              */
             let basePath = try AbsolutePath(validating: pluginOutputBasePath + "/skip-gradle")
 
-            let settingsGradle = settingsGradleContent()
-            let settingsGradlePath = try AbsolutePath(validating: "settings.gradle.kts", relativeTo: basePath)
-            try writeChanges(to: settingsGradlePath, contents: settingsGradle)
-
-            let buildGradle = buildGradleContent()
-            let buildGradlePath = try AbsolutePath(validating: "build.gradle.kts", relativeTo: basePath)
-            try writeChanges(to: buildGradlePath, contents: buildGradle)
-
-            let pluginPath = try AbsolutePath(validating: "src/main/kotlin", relativeTo: basePath)
-            try localFileSystem.createDirectory(pluginPath, recursive: true)
-
-            let skipGradlePlugin = skipGradlePluginContent()
-            let skipGradlePluginPath = try AbsolutePath(validating: "SkipGradlePlugins.kt", relativeTo: pluginPath)
-            try writeChanges(to: skipGradlePluginPath, contents: skipGradlePlugin)
+            for file in skipGradlePluginBuildFiles {
+                let filePath = try AbsolutePath(validating: file.path, relativeTo: basePath)
+                try localFileSystem.createDirectory(filePath.parentDirectory, recursive: true)
+                try writeChanges(to: filePath, contents: file.contents)
+            }
 
             return basePath
         }
@@ -130,6 +121,18 @@ struct PluginCommand: MessageCommand, ToolOptionsCommand {
         try? FileHandle.standardError.write(contentsOf: Data((msg + "\n").utf8))
     }
 }
+
+/// The files of the `skip-gradle` included build, which provides the `skip-plugin` settings plugin and the
+/// `skip-build-plugin` project plugin, as paths relative to the build's root.
+///
+/// `skip plugin` writes these files for normal builds, and `skip export` vendors the same files into the exported
+/// project, so that exported projects can't drift from normal builds
+/// (see https://github.com/skiptools/skip/issues/805).
+let skipGradlePluginBuildFiles: [(path: String, contents: String)] = [
+    ("settings.gradle.kts", settingsGradleContent()),
+    ("build.gradle.kts", buildGradleContent()),
+    ("src/main/kotlin/SkipGradlePlugins.kt", skipGradlePluginContent()),
+]
 
 private func settingsGradleContent() -> String {
 """
