@@ -235,7 +235,15 @@ jobs:
           # verify that the project itself is free
           skip verify --free --project some-app
           # perform an export of the app
-          skip export --validate-export --show-tree --project some-app
+          skip export --log-file "${{ runner.temp }}/skip-export.log" --validate-export --show-tree --project some-app
+
+      - name: "Upload export log"
+        if: failure() && runner.os == 'macOS' && runner.arch == 'ARM64'
+        uses: actions/upload-artifact@v7
+        with:
+          name: skip-export-log-${{ matrix.os }}-swift${{ matrix.swift }}
+          path: ${{ runner.temp }}/skip-export.log
+          if-no-files-found: ignore
 
       - name: "Install Swift SDK for Android"
         run: |
