@@ -231,6 +231,7 @@ final class KotlinObservationTransformer: KotlinTransformer {
     private func addKotlinObservationDependencies(to syntaxTree: KotlinSyntaxTree) {
         syntaxTree.dependencies.imports.insert("androidx.compose.runtime.mutableStateOf")
         syntaxTree.dependencies.imports.insert("androidx.compose.runtime.Stable")
+        syntaxTree.dependencies.imports.insert("skip.model.*") // Swift's Foundation exports Observation and Combine
     }
 }
 
