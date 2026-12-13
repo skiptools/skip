@@ -100,6 +100,10 @@ enum KotlinDirective: String {
     case nocopy
     case nodispatch
     case nooverride
+    /// Never evaluate this SwiftUI view in its own SkipUI view scope, and don't generate its view equality.
+    case noviewscope
+    /// Evaluate this SwiftUI view in its own SkipUI view scope even if its body doesn't look eligible.
+    case viewscope
 }
 
 /// The type of return statement expected from a code block.
