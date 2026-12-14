@@ -39,14 +39,6 @@ enum AndroidSwiftUIImports {
         let resolved = root.appendingPathComponent("Package.resolved")
         let mirrorResolved = mirror.appendingPathComponent("Package.resolved")
         if (try? fm.destinationOfSymbolicLink(atPath: mirrorResolved.path)) == nil {
-            // Older mirrors may already contain their own lockfile. Prefer the original when both exist.
-            if fm.fileExists(atPath: mirrorResolved.path) {
-                if fm.fileExists(atPath: resolved.path) {
-                    try fm.removeItem(at: mirrorResolved)
-                } else {
-                    try fm.moveItem(at: mirrorResolved, to: resolved)
-                }
-            }
             try fm.createSymbolicLink(at: mirrorResolved, withDestinationURL: resolved)
         }
         for entry in entries where entry != "Package.swift" && entry != ".build" && entry != "Package.resolved" {

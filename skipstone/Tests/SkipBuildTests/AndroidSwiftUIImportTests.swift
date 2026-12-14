@@ -213,29 +213,6 @@ final class AndroidSwiftUIImportTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: mirrorResolved), try Data(contentsOf: resolved))
     }
 
-    func testMirrorReconcilesLegacyResolvedFiles() throws {
-        let root = try temporaryDirectory()
-        defer { try? FileManager.default.removeItem(at: root) }
-        try write("// SkipFuseUI", to: root.appendingPathComponent("Package.swift"))
-        let mirror = try XCTUnwrap(AndroidSwiftUIImports.mirrorPackage(packagePath: root.path))
-        let mirrorResolved = URL(fileURLWithPath: mirror).appendingPathComponent("Package.resolved")
-        let resolved = root.appendingPathComponent("Package.resolved")
-        if (try? FileManager.default.destinationOfSymbolicLink(atPath: mirrorResolved.path)) != nil {
-            try FileManager.default.removeItem(at: mirrorResolved)
-        }
-        try write("mirror pins", to: mirrorResolved)
-        _ = try AndroidSwiftUIImports.mirrorPackage(packagePath: root.path)
-        XCTAssertEqual(try String(contentsOf: resolved, encoding: .utf8), "mirror pins", "Migrate existing pins when the original has no lockfile")
-
-        // Once the original has its own pins, they take precedence over a legacy mirror's file.
-        try FileManager.default.removeItem(at: mirrorResolved)
-        try write("stale mirror pins", to: mirrorResolved)
-        try write("original pins", to: resolved)
-        XCTAssertEqual(try AndroidSwiftUIImports.mirrorPackage(packagePath: root.path), mirror)
-        XCTAssertEqual(try FileManager.default.destinationOfSymbolicLink(atPath: mirrorResolved.path), resolved.path)
-        XCTAssertEqual(try String(contentsOf: mirrorResolved, encoding: .utf8), "original pins")
-    }
-
     func testLocalPathsAddendumPreservesRequirementsAndRemoteLocations() throws {
         let manifest = """
         // swift-tools-version: 5.9
