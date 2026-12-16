@@ -1747,11 +1747,12 @@ indirect enum TypeSignature: CustomStringConvertible, Hashable, Codable {
             }
             var parameters: [Parameter] = []
             for parameterSyntax in functionType.parameters {
-                let label = parameterSyntax.firstName?.text
+                // Function types cannot have argument labels: a name written in a function type, as in `(_ name: String) -> Void`,
+                // is documentation only, and calls through the function-typed value are unlabeled
                 let type = self.for(syntax: parameterSyntax.type, in: syntaxTree)
                 let isInOut = isInOut(syntax: parameterSyntax.type)
                 let isVariadic = parameterSyntax.ellipsis != nil
-                parameters.append(Parameter(label: label, type: type, isInOut: isInOut, isVariadic: isVariadic, hasDefaultValue: false))
+                parameters.append(Parameter(type: type, isInOut: isInOut, isVariadic: isVariadic, hasDefaultValue: false))
             }
             let returnType = self.for(syntax: functionType.returnClause.type, in: syntaxTree)
             guard !parameters.contains(where: { $0.type == .none }) && returnType != .none else {

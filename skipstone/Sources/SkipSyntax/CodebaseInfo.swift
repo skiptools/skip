@@ -444,7 +444,7 @@ public final class CodebaseInfo {
             // The Identifiable conformance may come through a protocol we have no info for (e.g. one in a module that only
             // exports its bridged API), so fall back to the `id` property the compiler infers `ID` from
             if member.name == "ID", let idVariable = baseInfos.flatMap(\.variables).first(where: { $0.name == "id" && !$0.isStatic }), idVariable.signature != .none {
-                return idVariable.signature
+                return idVariable.signature.mappingSelf(to: base)
             }
             return nil
         }
@@ -457,6 +457,15 @@ public final class CodebaseInfo {
                 let members = ranked(global.lookup(name: type.name, qualifiedMatch: true))
                 return members.first(where: { $0.declarationType == .typealiasDeclaration }) as? TypealiasInfo
             }
+        }
+
+        /// Whether more than one function with the given name is declared in the given type, or at the top level if `declaringType` is `nil`.
+        ///
+        /// Function references are matched by name alone, so when this is true we can't be sure which overload a reference means.
+        func isOverloadedFunction(name: String, declaringType: TypeSignature?) -> Bool {
+            let declaringTypeName = declaringType?.asMetaType(false).name
+            let functions = global.lookup(name: name).filter { $0.declarationType == .functionDeclaration && $0.declaringType?.asMetaType(false).name == declaringTypeName }
+            return functions.count > 1
         }
 
         /// Return API information for the given identifier.
@@ -1012,7 +1021,8 @@ public final class CodebaseInfo {
                     // If there is no label, then either this parameter has to have no label, be a variadic continuation, or be a trailing closure.
                     // We don't give the extra point for a nil label on a function parameter to avoid advantaging trailing closures on nil-labeled
                     // params over other trailing closures
-                    if (isVariadicContinuation || (parameter.label == nil && !argument.value.isFirstTrailingClosure) || isSubscript), let score = argument.value.type.compatibilityScore(target: parameter.type, codebaseInfo: self, isLiteral: argument.value.isLiteral, isInterpolated: argument.value.isInterpolated) {
+                    // Note: codebase info exported by older versions of Skip may use a "_" label for function type parameters
+                    if (isVariadicContinuation || ((parameter.label == nil || parameter.label == "_") && !argument.value.isFirstTrailingClosure) || isSubscript), let score = argument.value.type.compatibilityScore(target: parameter.type, codebaseInfo: self, isLiteral: argument.value.isLiteral, isInterpolated: argument.value.isInterpolated) {
                         return (startIndex + index, 1.0 + score)
                     } else if argument.value.isFirstTrailingClosure, let score = argument.value.type.compatibilityScore(target: parameter.type, codebaseInfo: self, isLiteral: argument.value.isLiteral, isInterpolated: argument.value.isInterpolated) {
                         if argumentIndex == arguments.count - 1 && startIndex + index < parameters.count - 1 && parameter.hasDefaultValue && parameters[(startIndex + index + 1)...].contains(where: { !$0.hasDefaultValue }) {
@@ -1240,7 +1250,7 @@ public final class CodebaseInfo {
                 return inherit
             }
             let mappings = protocolGenericsMappings(for: inheritInfo, in: typeInfo)
-            return inherit.withGenerics(mappings.map { $0.1 ?? $0.0 })
+            return inherit.withGenerics(mappings.map { ($0.1 ?? $0.0).mappingSelf(to: typeInfo.signature) })
         }
         for member in typeInfo.members {
             if let memberTypeInfo = member as? TypeInfo, memberTypeInfo.declarationType != .protocolDeclaration {

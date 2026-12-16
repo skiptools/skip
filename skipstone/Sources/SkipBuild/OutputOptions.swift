@@ -215,8 +215,34 @@ struct ProcessOutput {
 
     /// Scan for common error patterns in the stderr and stdout
     func scanErrorLine() -> String? {
-        let lines = (stdout + "\n" + stderr).split(separator: "\n")
-        var errors = lines.compactMap { line -> String? in
+        // scan each stream separately, so that a Gradle failure section in one stream can't swallow lines from the other
+        var errors = [stdout, stderr].flatMap(Self.scanErrorLines)
+        if errors.isEmpty {
+            return nil // no error found
+        }
+        if errors.contains(where: { $0.contains("is linked as a static library by") && $0.contains("product 'Skip") }) {
+            errors.append(Self.duplicatedSkipLibrariesHint)
+        }
+
+        return errors.joined(separator: "\n")
+    }
+
+    private static func scanErrorLines(_ output: String) -> [String] {
+        var inGradleFailure = false
+        return output.split(whereSeparator: \.isNewline).compactMap { line -> String? in
+            // Gradle reports a failed build in "* Where:" and "* What went wrong:" sections, which end at its next section ("* Try:" or "* Exception is:"), the "=====" line between multiple failures, or "BUILD FAILED"
+            if line == "* Where:" || line == "* What went wrong:" {
+                inGradleFailure = true
+                return String(line)
+            }
+            if inGradleFailure {
+                if line == "* Try:" || line == "* Exception is:" || line.allSatisfy({ $0 == "=" }) || line.hasPrefix("BUILD FAILED") {
+                    inGradleFailure = false
+                } else {
+                    return String(line)
+                }
+            }
+
             let l = line.lowercased()
             if l.hasPrefix("error: ")
                 || l.hasPrefix("e: ") // Gradle error message
@@ -231,14 +257,6 @@ struct ProcessOutput {
             }
             return nil
         }
-        if errors.isEmpty {
-            return nil // no error found
-        }
-        if errors.contains(where: { $0.contains("is linked as a static library by") && $0.contains("product 'Skip") }) {
-            errors.append(Self.duplicatedSkipLibrariesHint)
-        }
-
-        return errors.joined(separator: "\n")
     }
 
     /// Swift 6.4's default `swiftbuild` build system rejects the statically duplicated Skip libraries that older Skip
