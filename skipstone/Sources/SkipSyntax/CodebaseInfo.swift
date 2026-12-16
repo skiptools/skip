@@ -444,7 +444,7 @@ public final class CodebaseInfo {
             // The Identifiable conformance may come through a protocol we have no info for (e.g. one in a module that only
             // exports its bridged API), so fall back to the `id` property the compiler infers `ID` from
             if member.name == "ID", let idVariable = baseInfos.flatMap(\.variables).first(where: { $0.name == "id" && !$0.isStatic }), idVariable.signature != .none {
-                return idVariable.signature
+                return idVariable.signature.mappingSelf(to: base)
             }
             return nil
         }
@@ -1250,7 +1250,7 @@ public final class CodebaseInfo {
                 return inherit
             }
             let mappings = protocolGenericsMappings(for: inheritInfo, in: typeInfo)
-            return inherit.withGenerics(mappings.map { $0.1 ?? $0.0 })
+            return inherit.withGenerics(mappings.map { ($0.1 ?? $0.0).mappingSelf(to: typeInfo.signature) })
         }
         for member in typeInfo.members {
             if let memberTypeInfo = member as? TypeInfo, memberTypeInfo.declarationType != .protocolDeclaration {
