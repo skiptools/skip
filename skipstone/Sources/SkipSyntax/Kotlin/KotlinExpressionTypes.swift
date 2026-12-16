@@ -2633,7 +2633,7 @@ final class KotlinStringLiteral: KotlinExpression {
             for segment in expression.segments {
                 switch segment {
                 case .string(let string):
-                    let kstring = translateStringSegment(string, isMultiline: expression.isMultiline)
+                    let kstring = expression.isMultiline && !expression.isRaw ? translateMultilineStringSegment(string) : translateStringSegment(string, isMultiline: expression.isMultiline)
                     if kstring == string, expression.segments.count == 1 {
                         swiftString = string
                     }
@@ -2653,6 +2653,28 @@ final class KotlinStringLiteral: KotlinExpression {
         return kexpression
     }
 
+    /// Kotlin's triple-quoted strings do not process escapes, so put each escape in a `${"..."}` template.
+    private static func translateMultilineStringSegment(_ string: String) -> String {
+        var kstring = ""
+        var literalStart = string.startIndex
+        var index = string.startIndex
+        while index != string.endIndex {
+            guard string[index] == "\\", string.index(after: index) != string.endIndex else {
+                index = string.index(after: index)
+                continue
+            }
+            var escapeEnd = string.index(index, offsetBy: 2)
+            if string[string.index(after: index)] == "u", escapeEnd != string.endIndex, string[escapeEnd] == "{", let closingBrace = string[escapeEnd...].firstIndex(of: "}") {
+                escapeEnd = string.index(after: closingBrace)
+            }
+            kstring += translateStringSegment(String(string[literalStart..<index]), isMultiline: true)
+            kstring += "${\"" + translateStringSegment(String(string[index..<escapeEnd])) + "\"}"
+            index = escapeEnd
+            literalStart = escapeEnd
+        }
+        return kstring + translateStringSegment(String(string[literalStart...]), isMultiline: true)
+    }
+
     private static func translateStringSegment(_ string: String, isMultiline: Bool = false) -> String {
         var kstring = ""
         var backslashCount = 0
@@ -2661,6 +2683,13 @@ final class KotlinStringLiteral: KotlinExpression {
         while index != string.endIndex {
             let c = string[index]
             switch c {
+            case "0":
+                // Kotlin doesn't have \0
+                if backslashCount % 2 == 1 {
+                    kstring.append("u0000") // Leading backslash already appended
+                } else {
+                    kstring.append(c)
+                }
             case "f":
                 // Kotlin doesn't have \f
                 if backslashCount % 2 == 1 {
