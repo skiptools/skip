@@ -880,8 +880,10 @@ extension AndroidOperationCommand {
         if outputOptions.verbose {
             cmd += ["--verbose"]
         }
-        // pass-through the "--package-path" flag to the underlying build command
-        if let packagePath = toolchainOptions.packagePath {
+        // pass-through the "--package-path" flag to the underlying build command,
+        // building original packages through a mirror whose manifest scopes the SwiftUI compatibility module
+        let packagePath = try AndroidSwiftUIImports.mirrorPackage(packagePath: toolchainOptions.packagePath ?? ".") ?? toolchainOptions.packagePath
+        if let packagePath {
             cmd += ["--package-path", packagePath]
         }
         // resolve every generated manifest's local dependencies against the root Packages/ links, so each package has one path and re-plans stay incremental
@@ -997,7 +999,7 @@ extension AndroidOperationCommand {
         } else if let sdkName = tc.sdkName {
             binPathCmd += ["--swift-sdk", sdkName]
         }
-        if let packagePath = toolchainOptions.packagePath {
+        if let packagePath {
             binPathCmd += ["--package-path", packagePath]
         }
         if let scratchPath {
