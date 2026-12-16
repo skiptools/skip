@@ -17,6 +17,10 @@ struct SkipConfig : Codable {
 
     /// Custom gradle.properties key-value pairs
     var gradleProperties: [String: String]?
+
+    /// Whether to merge Skip's built-in default Gradle settings (`DefaultSkipConfig`) into the aggregate
+    /// config just before this module's config; set by SkipUnit, at the bottom of the dependency graph
+    var gradleDefaults: Bool?
 }
 
 struct TranspilationConfig : Codable {

@@ -906,15 +906,14 @@ struct SkipstoneCommand: BuildPluginOptionsCommand, StreamingCommand {
             var configMap: [String: SkipConfig] = [:]
             configMap[primaryModuleName] = currentModuleConfig
 
-            let currentModuleJSON = try currentModuleConfig.json()
             info("loading skip.yml from \(skipConfigPath)", sourceFile: skipConfigPath.sourceFile)
 
             if !merge {
                 return (currentModuleConfig, currentModuleConfig, configMap) // just the unmerged base YAML
             }
 
-            // build up a merged YAML from the base dependencies to the current module
-            var aggregateJSON: Universal.JSON = [:]
+            // the configs to merge, from the dependencies to the current module
+            var moduleConfigs: [SkipConfig] = []
 
             for (moduleName, modulePath) in moduleNamePaths {
                 trace("moduleName: \(moduleName) modulePath: \(modulePath) primaryModuleName: \(primaryModuleName)")
@@ -937,11 +936,20 @@ struct SkipstoneCommand: BuildPluginOptionsCommand, StreamingCommand {
                     configMap[moduleName] = moduleConfig // remember the raw config for use in configuring transpiler plug-ins
                     let skipConfigLoadEnd = Date().timeIntervalSinceReferenceDate
                     info("\(moduleName) skip.yml config loaded (\(Int64((skipConfigLoadEnd - skipConfigLoadStart) * 1000)) ms)", sourceFile: moduleSkipConfigPath.sourceFile)
-                    aggregateJSON = try aggregateJSON.merged(with: moduleConfig.json())
+                    moduleConfigs.append(moduleConfig)
                 }
             }
 
-            aggregateJSON = try aggregateJSON.merged(with: currentModuleJSON)
+            moduleConfigs.append(currentModuleConfig)
+
+            // build up a merged YAML from the dependencies (and Skip's built-in defaults) to the current module
+            if !moduleConfigs.contains(where: { $0.gradleDefaults == true }) {
+                info("no skip.yml sets gradleDefaults: true, so Skip's built-in default Gradle settings are not used")
+            }
+            var aggregateJSON: Universal.JSON = [:]
+            for layer in try DefaultSkipConfig.layers(for: moduleConfigs) {
+                aggregateJSON = try aggregateJSON.merged(with: layer.json())
+            }
 
             // finally, merge with a manually constructed SkipConfig that contains references to the modules this module depends on
             do {
