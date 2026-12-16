@@ -75,12 +75,18 @@ struct PluginCommand: MessageCommand, ToolOptionsCommand {
             }
         }
 
+        // The Gradle plugin needs to come from the same Skip release as the skipstone build plugin that transpiled the
+        // package, but this `skip` (typically Homebrew's, found on the PATH) can be a different release than the one
+        // that SwiftPM resolved for the package. When it is, the resolved `skip` writes the plugin instead.
+        if let resolvedSkip = ResolvedSkipTool.forHandoff(packagePath: packagePath, builtProductsDir: builtProductsDir, environment: env),
+           try await handOff(to: resolvedSkip) {
+            return
+        }
+
         /// Figure out where to save the plugin itself; from an Xcode build, it will go somewhere like:
         /// `/Users/marc/Library/Developer/Xcode/DerivedData/Skip-Everything-aqywrhrzhkbvfseiqgxuufbdwdft/Build/Intermediates.noindex/HelloSkip.build/Debug-iphonesimulator/HelloSkip.build/DerivedSources/skip-gradle`
         /// and from the command-line, it will go in the project's `.build/Android/skip-gradle/`
         func installSkipGradlePlugin() throws -> AbsolutePath {
-            let pluginOutputBasePath = env["DERIVED_SOURCES_DIR"] ?? packagePath?.appending("/.build/Android") ?? env["TMPDIR"] ?? NSTemporaryDirectory()
-
             /**
              ```
              .build/Android/skip-gradle
@@ -92,7 +98,7 @@ struct PluginCommand: MessageCommand, ToolOptionsCommand {
                          └── SkipGradlePlugins.kt
              ```
              */
-            let basePath = try AbsolutePath(validating: pluginOutputBasePath + "/skip-gradle")
+            let basePath = try pluginBuildPath(environment: env)
 
             for file in skipGradlePluginBuildFiles {
                 let filePath = try AbsolutePath(validating: file.path, relativeTo: basePath)
@@ -111,6 +117,53 @@ struct PluginCommand: MessageCommand, ToolOptionsCommand {
         }
     }
 
+    /// The `skip-gradle` folder that `skip plugin` writes the plugin build to
+    func pluginBuildPath(environment env: [String: String]) throws -> AbsolutePath {
+        let pluginOutputBasePath = env["DERIVED_SOURCES_DIR"] ?? packagePath?.appending("/.build/Android") ?? env["TMPDIR"] ?? NSTemporaryDirectory()
+        return try AbsolutePath(validating: pluginOutputBasePath + "/skip-gradle")
+    }
+
+    /// Runs `skip plugin` with the given resolved `skip` to write the Gradle plugin, returning false (to fall back to
+    /// this `skip`'s own plugin) when it fails, such as when the resolved `skip` predates the `skip plugin` command.
+    func handOff(to resolvedSkip: ResolvedSkipTool) async throws -> Bool {
+        try outputOptions.writeOutput(PluginOutput(line: "skip \(skipVersion): using the Gradle plugin from skip \(resolvedSkip.version), which this package resolved: \(resolvedSkip.path)"), error: false)
+
+        var arguments = ["plugin", "--no-prebuild"]
+        if let packagePath = packagePath {
+            arguments += ["--package-path", packagePath]
+        }
+        if let pluginRef = pluginRef {
+            arguments += ["--plugin-ref", pluginRef]
+        }
+
+        do {
+            let output = try await launchTool(resolvedSkip.path, arguments: arguments, env: [ResolvedSkipTool.handoffEnvironmentKey: "1"], onExit: { result in
+                // without SkipDriveExternal, ProcessResult is Void, and launchTool always throws
+                #if canImport(SkipDriveExternal)
+                guard case .terminated(0) = result.exitStatus else {
+                    throw ResolvedSkipTool.HandoffError(errorDescription: "skip \(resolvedSkip.version) exited with \(result.exitStatus)")
+                }
+                #endif
+            })
+            for try await element in output {
+                try outputOptions.writeOutput(PluginOutput(line: element.line), error: element.err)
+            }
+
+            // make sure that the resolved `skip` wrote the plugin build that the app's settings.gradle.kts will include
+            let pluginBuildPath: AbsolutePath
+            if let pluginRef = pluginRef {
+                pluginBuildPath = try AbsolutePath(validating: String(contentsOfFile: pluginRef, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines))
+            } else {
+                pluginBuildPath = try self.pluginBuildPath(environment: ProcessInfo.processInfo.environment)
+            }
+            try ResolvedSkipTool.checkPluginBuild(at: pluginBuildPath.asURL)
+            return true
+        } catch {
+            try outputOptions.writeOutput(PluginOutput(line: "warning: skip \(resolvedSkip.version) could not write the Gradle plugin, so using the one from skip \(skipVersion) instead: \(error.localizedDescription)"), error: true)
+            return false
+        }
+    }
+
 
     func writeChanges(to path: AbsolutePath, contents: String, makeReadOnly: Bool = true) throws {
         try localFileSystem.writeChanges(path: path, makeReadOnly: makeReadOnly, bytes: ByteString(encodingAsUTF8: contents))
@@ -122,12 +175,124 @@ struct PluginCommand: MessageCommand, ToolOptionsCommand {
     }
 }
 
+/// The `skip` executable that SwiftPM resolved for a package, from the `skip` binary target of the skip package. It's
+/// the same release as the skipstone build plugin that transpiles the package.
+struct ResolvedSkipTool: Equatable {
+    /// The path to the `skip` executable
+    let path: String
+    /// The Skip release, from the artifact bundle's `info.json`
+    let version: String
+
+    /// Set in the environment of a `skip plugin` that was handed off to, so that it doesn't try to hand off again.
+    /// Setting it also turns off the handoff, e.g. to try out the Gradle plugin of a local `skip` build.
+    static let handoffEnvironmentKey = "SKIP_PLUGIN_NO_HANDOFF"
+
+    struct HandoffError: LocalizedError {
+        let errorDescription: String?
+    }
+
+    /// The resolved `skip` that should write the Gradle plugin in place of this one: the package's resolved `skip`
+    /// when it is a different release than this `skip`, unless the handoff is turned off.
+    ///
+    /// `SKIP_COMMAND_OVERRIDE` also turns off the handoff, since the build plugins then transpile with that `skip`
+    /// rather than the resolved one (see Plugins/SkipPlugin/SkipPlugin.swift).
+    static func forHandoff(packagePath: String?, builtProductsDir: String?, environment: [String: String]) -> ResolvedSkipTool? {
+        if environment[handoffEnvironmentKey] != nil || environment["SKIP_COMMAND_OVERRIDE"] != nil {
+            return nil
+        }
+        guard let resolvedSkip = find(packagePath: packagePath, builtProductsDir: builtProductsDir),
+              resolvedSkip.version != skipVersion else {
+            return nil
+        }
+        return resolvedSkip
+    }
+
+    /// Locates the resolved `skip` in Xcode's package artifacts for an Xcode build, where `BUILT_PRODUCTS_DIR` is set,
+    /// and otherwise in the package's `.build/artifacts` folder. The two can hold different releases, so an Xcode build
+    /// never uses the `.build` one, and vice versa.
+    ///
+    /// Returns nil when there is no artifact bundle, such as when the skip package is built from source with `SKIPLOCAL`.
+    static func find(packagePath: String?, builtProductsDir: String?) -> ResolvedSkipTool? {
+        let artifactsFolder: URL
+        if let builtProductsDir = builtProductsDir {
+            // BUILT_PRODUCTS_DIR is DerivedData/Project-hash/Build/Products/Debug-iphonesimulator, and the package
+            // artifacts are in DerivedData/Project-hash/SourcePackages/artifacts (also see the "Run skip gradle" phase)
+            artifactsFolder = URL(fileURLWithPath: builtProductsDir, isDirectory: true)
+                .appendingPathComponent("../../../SourcePackages/artifacts", isDirectory: true)
+                .standardizedFileURL
+        } else {
+            artifactsFolder = URL(fileURLWithPath: packagePath ?? ".", isDirectory: true)
+                .appendingPathComponent(".build/artifacts", isDirectory: true)
+        }
+        // artifacts/<package identity>/<binary target name>/<artifact bundle>
+        let artifactBundle = artifactsFolder.appendingPathComponent("skip/skip/skip.artifactbundle", isDirectory: true)
+        return load(artifactBundle: artifactBundle)
+    }
+
+    /// Throws unless the given folder holds a Gradle plugin build: the files that every release of `skip plugin` writes
+    static func checkPluginBuild(at pluginBuildURL: URL) throws {
+        for file in skipGradlePluginBuildFiles {
+            let fileURL = pluginBuildURL.appendingPathComponent(file.path)
+            if !FileManager.default.fileExists(atPath: fileURL.path) {
+                throw HandoffError(errorDescription: "the Gradle plugin build is missing \(fileURL.path)")
+            }
+        }
+    }
+
+    /// Loads the `skip` executable for this host from the given artifact bundle
+    static func load(artifactBundle: URL) -> ResolvedSkipTool? {
+        struct ArtifactBundleInfo: Decodable {
+            let artifacts: [String: Artifact]
+
+            struct Artifact: Decodable {
+                let version: String
+                let variants: [Variant]
+            }
+
+            struct Variant: Decodable {
+                let path: String
+                let supportedTriples: [String]?
+            }
+        }
+
+        guard let infoData = try? Data(contentsOf: artifactBundle.appendingPathComponent("info.json")),
+              let info = try? JSONDecoder().decode(ArtifactBundleInfo.self, from: infoData),
+              let artifact = info.artifacts["skip"],
+              !artifact.version.isEmpty else {
+            return nil
+        }
+
+        #if os(macOS)
+        let hostOS = "-apple-macosx"
+        #else
+        let hostOS = "-linux"
+        #endif
+        #if arch(arm64)
+        let hostArchs = ["arm64", "aarch64"]
+        #else
+        let hostArchs = ["x86_64"]
+        #endif
+        func supportsHost(_ triple: String) -> Bool {
+            triple.contains(hostOS) && hostArchs.contains(where: { triple.hasPrefix($0 + "-") })
+        }
+
+        for variant in artifact.variants where variant.supportedTriples?.contains(where: supportsHost) == true {
+            let path = artifactBundle.appendingPathComponent(variant.path).standardizedFileURL.path
+            if FileManager.default.isExecutableFile(atPath: path) {
+                return ResolvedSkipTool(path: path, version: artifact.version)
+            }
+        }
+        return nil
+    }
+}
+
 /// The files of the `skip-gradle` included build, which provides the `skip-plugin` settings plugin and the
 /// `skip-build-plugin` project plugin, as paths relative to the build's root.
 ///
 /// `skip plugin` writes these files for normal builds, and `skip export` vendors the same files into the exported
 /// project, so that exported projects can't drift from normal builds
-/// (see https://github.com/skiptools/skip/issues/805).
+/// (see https://github.com/skiptools/skip/issues/805). Both hand off to the package's resolved `skip` when it's a
+/// different release (see `ResolvedSkipTool`), so these files are only used when this `skip` is the resolved release.
 let skipGradlePluginBuildFiles: [(path: String, contents: String)] = [
     ("settings.gradle.kts", settingsGradleContent()),
     ("build.gradle.kts", buildGradleContent()),
