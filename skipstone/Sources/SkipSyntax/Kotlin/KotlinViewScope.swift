@@ -1,4 +1,5 @@
 import Foundation
+import SwiftSyntax
 
 /// Support for automatically evaluating eligible SwiftUI views in their own SkipUI view scope.
 ///
@@ -175,6 +176,62 @@ struct ViewBodyShape {
     }
 }
 
+/// Inspect native storage before API filtering drops unbridged and private properties.
+/// A nil type means the property cannot be compared. Only properties actually synced by
+/// the generated Evaluate method can be omitted from the comparison.
+struct NativeViewScope {
+    private var fields: [(name: String, type: String?)] = []
+    private var hasUnknownStorage = false
+
+    init?(_ declaration: StructDeclSyntax) {
+        guard declaration.genericParameterClause == nil else {
+            return nil
+        }
+        for member in declaration.memberBlock.members {
+            if member.decl.is(MacroExpansionDeclSyntax.self) {
+                hasUnknownStorage = true
+            }
+            guard let variable = member.decl.as(VariableDeclSyntax.self), !variable.modifiers.contains(where: { $0.name.text == "static" }) else {
+                continue
+            }
+            for binding in variable.bindings {
+                if let accessors = binding.accessorBlock?.accessors {
+                    switch accessors {
+                    case .getter:
+                        continue
+                    case .accessors(let list) where list.contains(where: { $0.accessorSpecifier.text == "get" }):
+                        continue
+                    default:
+                        // willSet and didSet still have storage.
+                        hasUnknownStorage = true
+                    }
+                }
+                guard let name = binding.pattern.as(IdentifierPatternSyntax.self)?.identifier.text else {
+                    hasUnknownStorage = true
+                    continue
+                }
+                let accessible = variable.attributes.isEmpty && variable.modifiers.allSatisfy { ["internal", "public", "package"].contains($0.name.text) }
+                fields.append((name, accessible ? binding.typeAnnotation?.type.trimmedDescription : nil))
+            }
+        }
+    }
+
+    func inputs(synced: Set<String>, shadowed: Set<String>) -> [String]? {
+        guard !hasUnknownStorage else {
+            return nil
+        }
+        var inputs: [String] = []
+        for field in fields where !synced.contains(field.name) {
+            guard let type = field.type, !shadowed.contains(type),
+                  ["Bool", "Int", "UInt", "Int8", "Int16", "Int32", "Int64", "UInt8", "UInt16", "UInt32", "UInt64", "String"].contains(type) else {
+                return nil
+            }
+            inputs.append(field.name)
+        }
+        return inputs
+    }
+}
+
 /// Information gathered about the SwiftUI views declared in the module being transpiled.
 ///
 /// Views are identified by their qualified name, e.g. `Outer.Row` for a `Row` view nested in `Outer`.
@@ -208,12 +265,13 @@ struct ViewScopeInfo {
     /// Protocols that a view can conform to without inheriting implementations from Kotlin.
     private static let knownProtocolNames: Set<String> = ["View", "Equatable", "Hashable", "Identifiable", "Sendable", "Codable", "Encodable", "Decodable", "Comparable", "CustomStringConvertible", "CustomDebugStringConvertible"]
     private var views: [String: ViewInfo] = [:]
+    /// Native declarations can shadow a standard scalar type even when absent from the bridge API.
+    private(set) var nativeTypeNames: Set<String> = []
+    private(set) var nativeScopes: [String: NativeViewScope] = [:]
+    // The normal bridge codebase contains only exported API. A native overload can
+    // instead resolve to an unbridged function or a closure-valued property.
+    private var nativeValueNames: Set<String> = []
     private(set) var eligibleViewNames: Set<String> = []
-
-    /// The qualified names of views with `var body: some View` declared in this module.
-    var viewNames: Set<String> {
-        return Set(views.keys.filter { views[$0]?.shape != nil })
-    }
 
     /// Record the views declared in the given syntax tree.
     mutating func gather(from syntaxTree: SyntaxTree) {
@@ -228,7 +286,7 @@ struct ViewScopeInfo {
                 rawKotlinNames.formUnion(Self.identifiers(in: code))
             }
         }
-        gather(from: syntaxTree.root.statements, enclosingName: nil, filePath: filePath)
+        gather(from: syntaxTree.root.statements, enclosingName: nil, filePath: filePath, isNative: syntaxTree.isBridgeFile)
     }
 
     /// SkipUI functions that a view could override to evaluate or render other than through its body.
@@ -252,10 +310,20 @@ struct ViewScopeInfo {
         return identifierRegex.matches(in: code, range: NSRange(code.startIndex..., in: code)).compactMap { Range($0.range, in: code).map { String(code[$0]) } }
     }
 
-    private mutating func gather(from statements: [Statement], enclosingName: String?, filePath: String) {
+    private mutating func gather(from statements: [Statement], enclosingName: String?, filePath: String, isNative: Bool) {
         for statement in statements {
             guard let typeDeclaration = statement as? TypeDeclaration else {
+                if isNative, let alias = statement as? TypealiasDeclaration {
+                    nativeTypeNames.insert(alias.name)
+                } else if isNative, let function = statement as? FunctionDeclaration {
+                    nativeValueNames.insert(function.name)
+                } else if isNative, let variable = statement as? VariableDeclaration {
+                    nativeValueNames.formUnion(variable.names.compactMap { $0 })
+                }
                 continue
+            }
+            if isNative && typeDeclaration.type != .extensionDeclaration {
+                nativeTypeNames.insert(typeDeclaration.name)
             }
             let name: String
             if let extensionDeclaration = typeDeclaration as? ExtensionDeclaration {
@@ -266,8 +334,16 @@ struct ViewScopeInfo {
             } else {
                 name = typeDeclaration.name
             }
+            // Native Swift can select a different compilation branch from the transpiler.
+            // Don't infer an opaque body from only the branch that skipstone decoded.
+            if isNative, typeDeclaration.syntax?.tokens(viewMode: .sourceAccurate).contains(where: { $0.tokenKind == .poundIf }) == true {
+                views[name, default: ViewInfo()].isAmbiguous = true
+            }
             if typeDeclaration.type == .structDeclaration {
                 var info = views[name] ?? ViewInfo()
+                if isNative, let syntax = typeDeclaration.syntax?.as(StructDeclSyntax.self) {
+                    nativeScopes[name] = NativeViewScope(syntax)
+                }
                 if typeDeclaration.attributes.contains(directive: KotlinDirective.noviewscope) {
                     info.directive = .noviewscope
                 } else if typeDeclaration.attributes.contains(directive: KotlinDirective.viewscope) {
@@ -308,7 +384,7 @@ struct ViewScopeInfo {
                     views[name, default: ViewInfo()].hasCustomEvaluation = true
                 }
             }
-            gather(from: typeDeclaration.members, enclosingName: name, filePath: filePath)
+            gather(from: typeDeclaration.members, enclosingName: name, filePath: filePath, isNative: isNative)
         }
     }
 
@@ -400,6 +476,9 @@ struct ViewScopeInfo {
             }
         }
         func isEligibleBase(_ name: String, referencedFrom referencingName: String, visiting: Set<String>) -> Bool {
+            guard !nativeValueNames.contains(name) else {
+                return false
+            }
             if let candidates = qualifiedNames[name] {
                 // One of our views, which only counts as a single opaque element if its own body does. Only views in
                 // lexical scope can be referenced by their unqualified name, and if several of our views are in scope,
@@ -409,7 +488,7 @@ struct ViewScopeInfo {
                 return visibleCandidates.count == 1 && !isShadowed(name) && !isKotlinImported(name, referencedFrom: referencingName) && isOpaque(visibleCandidates[0], visiting: visiting)
             }
             // Other views are only eligible if they're SkipUI views we know are safe
-            return ViewBodyShape.eligibleBuiltinBaseNames.contains(name) && isSkipUIView(name) && !isKotlinImported(name, referencedFrom: referencingName)
+            return ViewBodyShape.eligibleBuiltinBaseNames.contains(name) && !nativeTypeNames.contains(name) && isSkipUIView(name) && !isKotlinImported(name, referencedFrom: referencingName)
         }
         func isKotlinImported(_ name: String, referencedFrom referencingName: String) -> Bool {
             if rawKotlinNames.contains(name) {
@@ -453,6 +532,9 @@ struct ViewScopeInfo {
             return !items.isEmpty && items.allSatisfy { $0.moduleName == Self.skipUIModuleName }
         }
         func isSkipUIModifier(_ name: String) -> Bool {
+            guard !nativeValueNames.contains(name) else {
+                return false
+            }
             guard let codebaseInfo else {
                 return true
             }
@@ -487,11 +569,6 @@ struct ViewScopeInfo {
     /// Whether the view with the given qualified name is marked to be scoped even when automatic scoping is off.
     func hasViewScopeDirective(_ name: String) -> Bool {
         return views[name]?.directive == .viewscope
-    }
-
-    /// Whether the view with the given qualified name was opted out of automatic scoping.
-    func isOptedOut(_ name: String) -> Bool {
-        return views[name]?.directive == .noviewscope
     }
 }
 

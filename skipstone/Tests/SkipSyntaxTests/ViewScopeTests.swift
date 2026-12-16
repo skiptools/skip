@@ -1833,3 +1833,179 @@ final class ViewScopeTests: XCTestCase {
         }
     }
 }
+
+extension ViewScopeTests {
+    private func bridge(_ swift: String, auto: Bool? = nil, fullGather: Bool = false, runtime: String? = nil) async throws -> (kotlin: String, swift: String, messages: [Message]) {
+        let source = Source.FilePath(path: try tmpFile(named: "Native.swift", contents: "import SwiftUI\n" + swift).path)
+        let info = CodebaseInfo(moduleName: "App")
+        info.dependentModules = [try skipUIModule(swift: runtime)]
+        let transformers = (auto.map { viewScopeTransformers(enabled: $0) } ?? builtinKotlinTransformers()) + [KotlinBridgeTransformer()]
+        let transpiler = Transpiler(packageName: "app.test", transpileFiles: [], bridgeFiles: [source], autoBridge: .public, isBridgeGatherEnabled: fullGather, codebaseInfo: info, transformers: transformers)
+        var kotlin = ""
+        var native = ""
+        var messages: [Message] = []
+        try await transpiler.transpile { result in
+            messages += result.messages
+            if result.outputType == .default {
+                kotlin += result.output.content
+            } else if result.outputType == .bridgeFromSwift {
+                native += result.output.content
+            }
+        }
+        return (kotlin, native, messages)
+    }
+
+    func testFuseScope() async throws {
+        for full in [false, true] {
+            let result = try await bridge("""
+            struct Child: View {
+                let title: String
+                var count: Int
+                @State private var local = 0
+                @Environment(\\.isEnabled) private var enabled
+                var body: some View { VStack { Text(title) } }
+            }
+            """, fullGather: full)
+            let kotlin = result.kotlin
+            XCTAssertTrue(kotlin.contains("skip.ui.AndroidAutoScope"), kotlin)
+            XCTAssertTrue(kotlin.contains("other is Child && Swift_scopeInputsEqual(Swift_peer, other.Swift_peer, other)"))
+            XCTAssertTrue(kotlin.contains("return Swift_peer == other.Swift_peer()"))
+            XCTAssertFalse(kotlin.contains("@androidx.compose.runtime.Stable"))
+            let check = try XCTUnwrap(kotlin.range(of: "if (skip.ui.isAndroidAutoScoped(this, options)) return super.Evaluate(context, options)"))
+            for sync in ["rememberSaveable", "Swift_initEnvironment_enabled"] {
+                XCTAssertLessThan(check.lowerBound, try XCTUnwrap(kotlin.range(of: sync)).lowerBound)
+            }
+            XCTAssertTrue(result.swift.contains("Java_app_test_Child_Swift_1scopeInputsEqual"), result.swift)
+            XCTAssertTrue(result.swift.contains("a.value.title == b.value.title && a.value.count == b.value.count"))
+            for name in ["local", "enabled"] {
+                XCTAssertTrue(result.swift.contains("Java_bridgedProperty(self, \"_\(name)\")"))
+                XCTAssertFalse(result.swift.contains("a.value.\(name)"))
+            }
+        }
+    }
+
+    func testFuseScopeFallbacks() async throws {
+        for field in ["let action: () -> Void", "@Binding var flag: Bool", "private let secret = 1", "let model: Model", "let tuple: (Int, Int)", "let number: Double"] {
+            let result = try await bridge("struct Child: View { \(field)\n var body: some View { VStack {} } }")
+            XCTAssertTrue(result.kotlin.contains("skip.ui.AndroidAutoScope"), field)
+            XCTAssertFalse(result.kotlin.contains("androidAutoScopeInputsEqual"), field)
+            XCTAssertFalse(result.swift.contains("scopeInputsEqual"), field)
+        }
+    }
+
+    func testFuseGatherDoesNotResolveUnbridgedAliases() async throws {
+        // SkipSwiftUI's AnyGesture uses the generic parameter as the associated type.
+        // Resolving the alias against itself would recurse during the extra gather pass.
+        let result = try await bridge("""
+        struct AnyGesture<Value> {}
+        extension AnyGesture: Gesture {
+            typealias Value = Value
+        }
+        struct Child: View { var body: some View { VStack {} } }
+        """)
+        XCTAssertTrue(result.kotlin.contains("other is Child"))
+    }
+
+    func testFuseScopeConfiguration() async throws {
+        let child = "struct Child: View { var body: some View { VStack {} } }"
+        let forced = try await bridge("// SKIP @viewscope\n" + child, auto: false)
+        XCTAssertTrue(forced.kotlin.contains("androidAutoScopeInputsEqual(other: Any): Boolean = other is Child"))
+        XCTAssertFalse(forced.swift.contains("scopeInputsEqual"))
+        let off = try await bridge(child, auto: false)
+        let legacy = skipUISwift.replacingOccurrences(of: "AndroidAutoScope", with: "Missing")
+        let old = try await bridge(child, runtime: legacy)
+        XCTAssertFalse(old.messages.contains { $0.message.contains("does not support view scopes") })
+        let requested = try await bridge(child, auto: true, runtime: legacy)
+        XCTAssertTrue(requested.messages.contains { $0.message.contains("does not support view scopes") })
+        let excluded = try await bridge("""
+        // SKIP @noviewscope
+        \(child)
+        struct Label: View { var body: some View { Text("hello") } }
+        struct Generic<T>: View { let t: T; var body: some View { VStack {} } }
+        """)
+        for result in [off, old, requested, excluded] {
+            XCTAssertFalse(result.kotlin.contains("AndroidAutoScope"))
+        }
+    }
+
+    func testFuseConditionalBodyAndShadowedInput() async throws {
+        let result = try await bridge("""
+        struct Conditional: View {
+            var body: some View {
+                #if SKIP
+                VStack {}
+                #else
+                Text("visible to the container")
+                #endif
+            }
+        }
+        struct Child: View {
+            typealias Int = Model
+            let value: Int
+            var body: some View { VStack {} }
+        }
+        """)
+        XCTAssertFalse(kotlinClass("Conditional", in: result.kotlin).contains("AndroidAutoScope"))
+        XCTAssertTrue(kotlinClass("Child", in: result.kotlin).contains("AndroidAutoScope"))
+        XCTAssertFalse(result.swift.contains("scopeInputsEqual"))
+    }
+
+    func testFuseStackWithTextGrandchild() async throws {
+        let result = try await bridge("""
+        struct Child: View {
+            let title: String
+            var body: some View {
+                let _ = print("Child.body")
+                VStack { Text(title); Grandchild() }
+            }
+        }
+        struct Grandchild: View {
+            var body: some View {
+                let _ = print("Grandchild.body")
+                Text("Grandchild")
+            }
+        }
+        """)
+        let child = kotlinClass("Child", in: result.kotlin)
+        XCTAssertTrue(child.contains("androidAutoScopeInputsEqual"))
+        XCTAssertFalse(child.contains("override fun Evaluate"))
+        XCTAssertTrue(result.swift.contains("a.value.title == b.value.title"))
+        let grandchild = kotlinClass("Grandchild", in: result.kotlin)
+        XCTAssertTrue(grandchild.contains("override fun body()"))
+        XCTAssertFalse(grandchild.contains("AndroidAutoScope"))
+    }
+
+    func testFuseUnbridgedOverloads() async throws {
+        for source in [
+            "extension View { func padding(_ s: Size) -> some View { self.tag(1) } }\nstruct V: View { var body: some View { VStack {}.padding(.big) } }",
+            "func VStack(_ title: String) -> some View { Text(title) }\nstruct V: View { var body: some View { VStack(\"Hi\") } }",
+            "struct V: View { func VStack() -> some View { Text(\"Hi\") }\nvar body: some View { VStack() } }",
+            "struct V: View { let VStack: () -> Text\nvar body: some View { VStack() } }"
+        ] {
+            let result = try await bridge(source)
+            XCTAssertFalse(result.kotlin.contains("AndroidAutoScope"), source)
+        }
+    }
+
+    func testFuseNestedAndComputedProperties() async throws {
+        for auto in [true, false] {
+            let result = try await bridge("""
+            struct Outer: View {
+                \(auto ? "" : "// SKIP @viewscope")
+                struct Inner: View {
+                    let title: String
+                    private var header: some View { Text(title) }
+                    var length: Int { get { title.count } }
+                    var body: some View { VStack { header } }
+                }
+                var body: some View { VStack { Inner(title: "Hello") } }
+            }
+            """)
+            XCTAssertTrue(kotlinClass("Inner", in: result.kotlin).contains("androidAutoScopeInputsEqual"), result.kotlin)
+            XCTAssertTrue(result.swift.contains("a.value.title == b.value.title"))
+        }
+        let observed = try await bridge("struct V: View { var x: Int { didSet {} }\nvar body: some View { VStack {} } }")
+        XCTAssertTrue(observed.kotlin.contains("AndroidAutoScope"))
+        XCTAssertFalse(observed.kotlin.contains("androidAutoScopeInputsEqual"))
+    }
+}
