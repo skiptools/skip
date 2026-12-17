@@ -2675,10 +2675,10 @@ enum ContentTab: String, Hashable {
 }
 
 struct ContentView: View {
-    @AppStorage("tab") var tab = ContentTab.welcome
-    @AppStorage("name") var welcomeName = "Skipper"
-    @AppStorage("appearance") var appearance = ""
-    @State var viewModel = ViewModel()
+    @AppStorage("tab") private var tab = ContentTab.welcome
+    @AppStorage("name") private var welcomeName = "Skipper"
+    @AppStorage("appearance") private var appearance = ""
+    @State private var viewModel = ViewModel()
 
     var body: some View {
 \(contentViewTabBodyContents)
@@ -2688,7 +2688,7 @@ struct ContentView: View {
 }
 
 struct WelcomeView : View {
-    @State var heartBeating = false
+    @State private var heartBeating = false
     @Binding var welcomeName: String
 
     var body: some View {
@@ -2709,7 +2709,7 @@ struct WelcomeView : View {
 }
 
 struct ItemListView : View {
-    @Environment(ViewModel.self) var viewModel: ViewModel
+    @Environment(ViewModel.self) private var viewModel: ViewModel
 
     var body: some View {
         List {
@@ -2751,9 +2751,13 @@ struct ItemListView : View {
 }
 
 struct ItemView : View {
-    @State var item: Item
-    @Environment(ViewModel.self) var viewModel: ViewModel
-    @Environment(\\.dismiss) var dismiss
+    @State private var item: Item
+    @Environment(ViewModel.self) private var viewModel: ViewModel
+    @Environment(\\.dismiss) private var dismiss
+
+    init(item: Item) {
+        _item = State(initialValue: item)
+    }
 
     var body: some View {
         Form {
