@@ -368,7 +368,9 @@ jobs:
         if: runner.arch != 'ARM64'
         working-directory: ${{ runner.temp }}
         run: |
-          skip init --no-build --transpiled-app --appid=skip.demo.app demo-lite-app DemoApp DemoModule
+          # --no-icon: skip init can only render icons where ImageIO is available, so on Linux it writes
+          # an adaptive icon that references PNGs it never creates, and the app's resources fail to link
+          skip init --no-build --no-icon --transpiled-app --appid=skip.demo.app demo-lite-app DemoApp DemoModule
           cd demo-lite-app
 
           # the app template has no instrumented tests, so add one that launches MainActivity
