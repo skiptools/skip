@@ -359,6 +359,78 @@ jobs:
             ANDROID_SERIAL=emulator-5554 swift test
           fi
 
+      # The framework tests above don't build an app module, so they can't catch build configuration
+      # bugs that only affect apps, like skip-unit#31: Skip modules leaked androidx.test:runner and
+      # androidx.test:monitor onto the app's runtime classpath, so AGP left them out of the test APK, and
+      # androidx.test:core's EmptyActivity crashed in the test APK's process with NoClassDefFoundError
+      # for monitor's ActivityInvoker
+      - name: "Test new Skip Lite app on emulator"
+        if: runner.arch != 'ARM64'
+        working-directory: ${{ runner.temp }}
+        run: |
+          skip init --no-build --transpiled-app --appid=skip.demo.app demo-lite-app DemoApp DemoModule
+          cd demo-lite-app
+
+          # the app template has no instrumented tests, so add one that launches MainActivity
+          mkdir -p Android/app/src/androidTest/kotlin
+          cat > Android/app/src/androidTest/kotlin/LaunchTest.kt <<'EOF'
+          package demo.app
+
+          import androidx.compose.ui.test.junit4.createAndroidComposeRule
+          import androidx.compose.ui.test.onNodeWithText
+          import androidx.test.ext.junit.runners.AndroidJUnit4
+          import org.junit.Rule
+          import org.junit.Test
+          import org.junit.runner.RunWith
+
+          @RunWith(AndroidJUnit4::class)
+          class LaunchTest {
+              @get:Rule
+              val composeRule = createAndroidComposeRule<MainActivity>()
+
+              @Test
+              fun showsWelcomeTab() {
+                  composeRule.onNodeWithText("Welcome").assertExists()
+              }
+          }
+          EOF
+          cat >> Android/app/build.gradle.kts <<'EOF'
+
+          android {
+              defaultConfig {
+                  testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+              }
+          }
+
+          dependencies {
+              androidTestImplementation(testLibs.androidx.test.runner)
+              androidTestImplementation(testLibs.androidx.test.ext.junit)
+              androidTestImplementation(platform(libs.androidx.compose.bom))
+              androidTestImplementation(libs.androidx.compose.ui.test.junit4)
+          }
+          EOF
+
+          # The app's Android/settings.gradle.kts prebuilds the app with xcrun, which Linux doesn't have,
+          # so transpile without a host build and run Gradle in the standalone exported project instead
+          skip export --no-ios --no-android --debug
+          mkdir export
+          unzip -q .build/skip-export/DemoApp-project.zip -d export
+          cd export/DemoApp/Android
+
+          # A crash outside the app's process doesn't fail the test: when androidx.test's helper activity
+          # crashes in the test APK's process, ActivityScenario waits 45 s for it and then carries on. So
+          # also fail if Android logged a crash for any of the app's or the test APK's processes
+          export ANDROID_SERIAL=emulator-5554
+          ADB=${ANDROID_HOME}/platform-tools/adb
+          "${ADB}" logcat -b crash -c
+          gradle :app:connectedDebugAndroidTest --console=plain
+          crashes=$("${ADB}" logcat -b crash -d)
+          if grep -q "Process: skip\.demo\.app" <<< "${crashes}"; then
+            echo "${crashes}"
+            echo "::error::The app or its tests crashed during the instrumented tests"
+            exit 1
+          fi
+
       - name: "Test new Skip Fuse framework on emulator"
         working-directory: ${{ runner.temp }}
         env:
