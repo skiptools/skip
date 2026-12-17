@@ -200,6 +200,13 @@ jobs:
 
       - run: swiftly install --assume-yes --use ${{ matrix.swift }}
 
+      # swiftly init doesn't change PATH for later steps, so without this, plain `swift` would be
+      # the runner image's preinstalled toolchain rather than matrix.swift. As in build-plugin,
+      # macOS keeps the Xcode toolchain as its host `swift`.
+      - name: "Use swiftly's toolchain as the default swift"
+        if: runner.os == 'Linux'
+        run: echo "$HOME/.local/share/swiftly/bin" >> $GITHUB_PATH
+
       - run: swiftly run swift --version
 
       - run: swift --version
