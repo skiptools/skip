@@ -43,6 +43,12 @@ jobs:
           # need to fetch tags so we know the most recent version
           fetch-tags: true
 
+      - name: Configure Maven Central mirror
+        run: |
+          init_dir="${GRADLE_USER_HOME:-$HOME/.gradle}/init.d"
+          mkdir -p "$init_dir"
+          cp .github/skip-maven-central-mirror.init.gradle "$init_dir/"
+
       - name: Setup iOS simulators
         if: ${{ startsWith(matrix.os, 'macos-') }}
         run: |

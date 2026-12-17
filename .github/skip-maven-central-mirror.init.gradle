@@ -1,0 +1,29 @@
+// Avoid Maven Central's HTTP 429s on GitHub runners. Keep the settings hooks in sync with
+// skiptools/actions/setup-skip, which configures the mirror for skipcheck.yml.
+// The repositories declared by the build remain available as fallbacks.
+def mirrorUrl = 'https://maven-central.storage-download.googleapis.com/maven2/'
+def addFirstRepositories = { repos ->
+    repos.google {
+        name = 'GoogleFirst'
+        content { includeGroupByRegex(/(androidx|com\.android|com\.google\.android|com\.google\.firebase|com\.google\.testing\.platform)(\..*)?/) }
+    }
+    repos.maven { name = 'MavenCentralMirror'; url = mirrorUrl }
+}
+beforeSettings { settings ->
+    addFirstRepositories(settings.pluginManagement.repositories)
+    addFirstRepositories(settings.dependencyResolutionManagement.repositories)
+}
+settingsEvaluated { settings ->
+    // Gradle only falls back to the Plugin Portal when a build declares no plugin repositories
+    def plugins = settings.pluginManagement.repositories
+    if (plugins.every { it.name in ['GoogleFirst', 'MavenCentralMirror'] }) {
+        plugins.gradlePluginPortal()
+    }
+}
+
+// Skip's generated plugin build declares project repositories, overriding the settings above.
+beforeProject { project ->
+    if (project.path == ':' && project.projectDir.name == 'skip-gradle') {
+        addFirstRepositories(project.repositories)
+    }
+}
