@@ -425,7 +425,14 @@ jobs:
           export ANDROID_SERIAL=emulator-5554
           ADB=${ANDROID_HOME}/platform-tools/adb
           "${ADB}" logcat -b crash -c
-          gradle :app:connectedDebugAndroidTest --console=plain
+
+          # The exported project gives Gradle an 8 GB heap. Alongside the 4 GB emulator and the earlier
+          # steps' idle Gradle and Kotlin daemons, that starved the 16 GB runner until it lost contact with
+          # GitHub. So stop those daemons, compile Kotlin inside the one Gradle process, and don't leave a
+          # daemon behind for the next step
+          gradle --stop
+          pkill -f KotlinCompileDaemon || true
+          gradle :app:connectedDebugAndroidTest --console=plain --no-daemon -Pkotlin.compiler.execution.strategy=in-process
           crashes=$("${ADB}" logcat -b crash -d)
           if grep -q "Process: skip\.demo\.app" <<< "${crashes}"; then
             echo "${crashes}"
