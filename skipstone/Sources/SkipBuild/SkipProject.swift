@@ -3596,9 +3596,10 @@ extension FrameworkProjectLayout {
                         val keystoreProperties = Properties()
                         keystoreProperties.load(keystorePropertiesFile.inputStream())
                         keyAlias = keystoreProperties.getProperty("keyAlias")
-                        keyPassword = keystoreProperties.getProperty("keyPassword")
+                        // when a password is not in the file, get it from an environment var
+                        keyPassword = keystoreProperties.getProperty("keyPassword") ?: System.getenv("KEY_PASSWORD")
                         storeFile = file(keystoreProperties.getProperty("storeFile"))
-                        storePassword = keystoreProperties.getProperty("storePassword")
+                        storePassword = keystoreProperties.getProperty("storePassword") ?: System.getenv("KEYSTORE_PASSWORD")
                     } else {
                         // when there is no keystore.properties file, fall back to signing with debug config
                         keyAlias = signingConfigs.getByName("debug").keyAlias
