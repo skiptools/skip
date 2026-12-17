@@ -126,6 +126,7 @@ jobs:
         swift:
           - '6.3'
           - '6.4'
+        # the emulator's API level (Linux legs only); 28 is the minSdk (android-sdk-min) of new Skip projects
         android-api:
           - '28'
           #- '34'
@@ -297,7 +298,7 @@ jobs:
           # AOSP image: the google_apis image's Play services overload the guest (ANRs,
           # low memory, system_server watchdog restarts), which surfaces as
           # "Can't find service: package" and similar install failures
-          skip android emulator create --verbose --system-image default
+          skip android emulator create --verbose --system-image default --android-api-level "${{ matrix.android-api }}"
           skip android emulator list --verbose
           # watch the logs for errors
           (sleep 20; ${ANDROID_HOME}/platform-tools/adb logcat) &
