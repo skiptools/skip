@@ -134,9 +134,9 @@ final class ViewScopeTests: XCTestCase {
         return try JSONDecoder().decode(CodebaseInfo.ModuleExport.self, from: JSONEncoder().encode(CodebaseInfo.ModuleExport(of: codebaseInfo)))
     }
 
-    private func transformersWithoutAutoViewScope() -> [KotlinTransformer] {
+    private func viewScopeTransformers(enabled: Bool) -> [KotlinTransformer] {
         let transformers = builtinKotlinTransformers()
-        transformers.compactMap({ $0 as? KotlinSwiftUITransformer }).forEach { $0.isAutoViewScopeEnabled = false }
+        transformers.compactMap({ $0 as? KotlinSwiftUITransformer }).forEach { $0.isAutoViewScopeEnabled = enabled }
         return transformers
     }
 
@@ -172,12 +172,12 @@ final class ViewScopeTests: XCTestCase {
 
     /// Transpile the given Swift alongside `supportingSwift`, returning the Kotlin for the given Swift and the messages for
     /// all files.
-    private func transpile(_ swift: String, skipUISwift: String? = nil, dependencies: [CodebaseInfo.ModuleExport] = []) async throws -> (kotlin: String, messages: [Message]) {
+    private func transpile(_ swift: String, skipUISwift: String? = nil, dependencies: [CodebaseInfo.ModuleExport] = [], transformers: [KotlinTransformer] = builtinKotlinTransformers()) async throws -> (kotlin: String, messages: [Message]) {
         let source = Source.FilePath(path: try tmpFile(named: "Source.swift", contents: swift).path)
         let support = Source.FilePath(path: try tmpFile(named: "Support.swift", contents: supportingSwift).path)
         let codebaseInfo = CodebaseInfo()
         codebaseInfo.dependentModules = [try skipUIModule(swift: skipUISwift)] + dependencies
-        let transpiler = Transpiler(transpileFiles: [source, support], bridgeFiles: [], autoBridge: .public, isBridgeGatherEnabled: false, codebaseInfo: codebaseInfo, preprocessorSymbols: [], transformers: builtinKotlinTransformers())
+        let transpiler = Transpiler(transpileFiles: [source, support], bridgeFiles: [], autoBridge: .public, isBridgeGatherEnabled: false, codebaseInfo: codebaseInfo, preprocessorSymbols: [], transformers: transformers)
         var kotlin = ""
         var messages: [Message] = []
         try await transpiler.transpile { transpilation in
@@ -869,7 +869,7 @@ final class ViewScopeTests: XCTestCase {
                 this.title = title
             }
         }
-        """, transformers: transformersWithoutAutoViewScope())
+        """, transformers: viewScopeTransformers(enabled: false))
     }
 
     func testViewScopeDirective() async throws {
@@ -911,7 +911,7 @@ final class ViewScopeTests: XCTestCase {
                 return this.title == rhs.title
             }
         }
-        """, transformers: transformersWithoutAutoViewScope())
+        """, transformers: viewScopeTransformers(enabled: false))
     }
 
     func testNoViewScopeDirective() async throws {
@@ -957,7 +957,7 @@ final class ViewScopeTests: XCTestCase {
     func testViewScopeUnavailable() async throws {
         // Older SkipUI versions don't declare the AndroidAutoScope protocol. A protocol with the same name in another
         // module doesn't count
-        try await check(expectMessages: true, dependentModules: [try skipUIModule(swift: skipUISwift.replacingOccurrences(of: "protocol AndroidAutoScope", with: "protocol OtherProtocol"))], supportingSwift: supportingSwift + "\nprotocol AndroidAutoScope {\n}\n", swift: """
+        try await check(dependentModules: [try skipUIModule(swift: skipUISwift.replacingOccurrences(of: "protocol AndroidAutoScope", with: "protocol OtherProtocol"))], supportingSwift: supportingSwift + "\nprotocol AndroidAutoScope {\n}\n", swift: """
         import SwiftUI
         struct V: View {
             let title: String
@@ -1137,7 +1137,7 @@ final class ViewScopeTests: XCTestCase {
         """), ["A.Row", "A.Inner", "A.InExtension"])
     }
 
-    func testViewScopeUnavailableWarnsOnce() async throws {
+    func testViewScopeUnavailableWarnsOnceForExplicitOptIn() async throws {
         let (_, messages) = try await transpile("""
         import SwiftUI
         struct V: View {
@@ -1157,7 +1157,7 @@ final class ViewScopeTests: XCTestCase {
                 Text("a")
             }
         }
-        """, skipUISwift: skipUISwift.replacingOccurrences(of: "protocol AndroidAutoScope", with: "protocol OtherProtocol"))
+        """, skipUISwift: skipUISwift.replacingOccurrences(of: "protocol AndroidAutoScope", with: "protocol OtherProtocol"), transformers: viewScopeTransformers(enabled: true))
         XCTAssertEqual(messages.count, 1, messages.map(\.formattedMessage).joined(separator: "\n"))
     }
     func testNamesThatShadowSkipUI() throws {
@@ -1422,6 +1422,7 @@ final class ViewScopeTests: XCTestCase {
                 }
             }
         }
+        // SKIP @viewscope
         struct V: View {
             var body: some View {
                 VStack {
@@ -1430,7 +1431,7 @@ final class ViewScopeTests: XCTestCase {
         }
         """, skipUISwift: skipUISwift.replacingOccurrences(of: "protocol AndroidAutoScope", with: "protocol OtherProtocol"))
         XCTAssertEqual(messages.count, 1, messages.map(\.formattedMessage).joined(separator: "\n"))
-        XCTAssertTrue(messages.first?.formattedMessage.contains("Source.swift:8") == true, messages.map(\.formattedMessage).joined(separator: "\n"))
+        XCTAssertTrue(messages.first?.formattedMessage.contains("Source.swift:9") == true, messages.map(\.formattedMessage).joined(separator: "\n"))
     }
     func testCollectionsOfReferences() async throws {
         // Skip copies collections on assignment, so they're never identical. Arrays of class instances compare their

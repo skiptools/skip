@@ -9,7 +9,8 @@ public final class KotlinSwiftUITransformer: KotlinTransformer {
     ///
     /// Views marked `// SKIP @viewscope` are scoped even when this is off, and views marked `// SKIP @noviewscope` are
     /// never scoped.
-    public var isAutoViewScopeEnabled = true
+    /// A nil setting enables scopes when supported and silently falls back with older SkipUI versions.
+    public var isAutoViewScopeEnabled: Bool?
 
     /// The name of the SkipUI marker protocol for views to evaluate in their own view scope.
     static let viewScopeProtocolName = "AndroidAutoScope"
@@ -83,7 +84,7 @@ public final class KotlinSwiftUITransformer: KotlinTransformer {
             // over the Swift types that we resolve their names to. And we can't analyze raw Kotlin that could do the same
             let kotlinImportedNames = Set(syntaxTree.root.statements.compactMap { ($0 as? KotlinImportDeclaration)?.isKotlinImport == true ? ($0 as! KotlinImportDeclaration).modulePath.last : nil })
             let hasTopLevelRawKotlin = syntaxTree.root.statements.contains { $0.extras?.hasRawKotlin == true }
-            let viewScope = ViewScopeContext(isAutoEnabled: isAutoViewScopeEnabled, isAvailable: isViewScopeAvailable, shouldWarnUnavailable: shouldWarnViewScopeUnavailable, kotlinImportedNames: kotlinImportedNames, hasTopLevelRawKotlin: hasTopLevelRawKotlin, info: viewScopeInfo)
+            let viewScope = ViewScopeContext(isAutoEnabled: isAutoViewScopeEnabled ?? isViewScopeAvailable, isAvailable: isViewScopeAvailable, shouldWarnUnavailable: shouldWarnViewScopeUnavailable, kotlinImportedNames: kotlinImportedNames, hasTopLevelRawKotlin: hasTopLevelRawKotlin, info: viewScopeInfo)
             let visitor = TranslateVisitor(translator: translator, viewScope: viewScope)
             syntaxTree.root.visit(ifSkipBlockContent: syntaxTree.isBridgeFile, perform: visitor.visit)
             // Add Compose imports to the generated Kotlin for any transpiled SwiftUI, or for bridged files that define

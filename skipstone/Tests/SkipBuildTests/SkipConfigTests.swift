@@ -9,9 +9,9 @@ import SkipDriveExternal // for AppBuildGradleAGPIssue
 
 final class SkipConfigTests: XCTestCase {
     func testAutoViewScopeConfiguration() throws {
-        let cases = [
-            ("build: {}", true),
-            ("skip:\n  mode: transpiled", true),
+        let cases: [(String, Bool?)] = [
+            ("build: {}", nil),
+            ("skip:\n  mode: transpiled", nil),
             ("skip:\n  autoviewscope: true", true),
             ("skip:\n  autoviewscope: false", false),
         ]
