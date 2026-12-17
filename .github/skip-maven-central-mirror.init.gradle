@@ -18,10 +18,3 @@ beforeSettings { settings ->
     def portal = plugins.gradlePluginPortal { name = 'DefaultPluginPortal' }
     plugins.whenObjectAdded { plugins.remove(portal) }
 }
-
-// Skip's generated plugin build declares project repositories, overriding the settings above.
-beforeProject { project ->
-    if (project.path == ':' && project.projectDir.name == 'skip-gradle') {
-        addFirstRepositories(project.repositories)
-    }
-}
