@@ -32,9 +32,22 @@ final class ExportCommandTests: XCTestCase {
         try ExportCommand.extendExportWithAndroidScaffold(projectURL: projectURL, exportRoot: exportRoot)
 
         let androidRoot = exportRoot.appendingPathComponent("Android")
+        let pluginRoot = exportRoot.appendingPathComponent("skip-gradle")
         for file in skipGradlePluginBuildFiles {
-            XCTAssertEqual(try read(exportRoot.appendingPathComponent("skip-gradle").appendingPathComponent(file.path)), file.contents, file.path)
+            XCTAssertEqual(try read(pluginRoot.appendingPathComponent(file.path)), file.contents, file.path)
         }
+
+        // Project repositories would override settings-level mirrors for the included build.
+        let pluginSettings = try read(pluginRoot.appendingPathComponent("settings.gradle.kts"))
+        XCTAssertTrue(pluginSettings.contains("""
+        dependencyResolutionManagement {
+            repositories {
+                google()
+                mavenCentral()
+            }
+        }
+        """))
+        XCTAssertFalse(try read(pluginRoot.appendingPathComponent("build.gradle.kts")).contains("repositories {"))
 
         let settings = try read(androidRoot.appendingPathComponent("settings.gradle.kts"))
         XCTAssertFalse(settings.contains("skip plugin"), "exported settings must not need the Skip CLI")
