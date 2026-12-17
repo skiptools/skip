@@ -1455,8 +1455,8 @@ struct SkipstoneCommand: BuildPluginOptionsCommand, StreamingCommand {
     func createTransformers(for config: SkipConfig, with moduleMap: [String: SkipConfig]) throws -> [KotlinTransformer] {
         var transformers: [KotlinTransformer] = builtinKotlinTransformers()
 
-        if config.skip?.autoviewscope == true {
-            transformers.compactMap({ $0 as? KotlinSwiftUITransformer }).forEach { $0.isAutoViewScopeEnabled = true }
+        if let enabled = config.skip?.autoviewscope {
+            transformers.compactMap({ $0 as? KotlinSwiftUITransformer }).forEach { $0.isAutoViewScopeEnabled = enabled }
         }
 
         let configOptions = config.skip?.bridgingOptions() ?? []

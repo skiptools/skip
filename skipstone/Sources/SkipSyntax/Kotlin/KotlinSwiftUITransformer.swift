@@ -9,7 +9,7 @@ public final class KotlinSwiftUITransformer: KotlinTransformer {
     ///
     /// Views marked `// SKIP @viewscope` are scoped even when this is off, and views marked `// SKIP @noviewscope` are
     /// never scoped.
-    public var isAutoViewScopeEnabled = false
+    public var isAutoViewScopeEnabled = true
 
     /// The name of the SkipUI marker protocol for views to evaluate in their own view scope.
     static let viewScopeProtocolName = "AndroidAutoScope"

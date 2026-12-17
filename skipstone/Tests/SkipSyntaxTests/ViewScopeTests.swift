@@ -134,9 +134,9 @@ final class ViewScopeTests: XCTestCase {
         return try JSONDecoder().decode(CodebaseInfo.ModuleExport.self, from: JSONEncoder().encode(CodebaseInfo.ModuleExport(of: codebaseInfo)))
     }
 
-    private func autoViewScopeTransformers() -> [KotlinTransformer] {
+    private func transformersWithoutAutoViewScope() -> [KotlinTransformer] {
         let transformers = builtinKotlinTransformers()
-        transformers.compactMap({ $0 as? KotlinSwiftUITransformer }).forEach { $0.isAutoViewScopeEnabled = true }
+        transformers.compactMap({ $0 as? KotlinSwiftUITransformer }).forEach { $0.isAutoViewScopeEnabled = false }
         return transformers
     }
 
@@ -177,7 +177,7 @@ final class ViewScopeTests: XCTestCase {
         let support = Source.FilePath(path: try tmpFile(named: "Support.swift", contents: supportingSwift).path)
         let codebaseInfo = CodebaseInfo()
         codebaseInfo.dependentModules = [try skipUIModule(swift: skipUISwift)] + dependencies
-        let transpiler = Transpiler(transpileFiles: [source, support], bridgeFiles: [], autoBridge: .public, isBridgeGatherEnabled: false, codebaseInfo: codebaseInfo, preprocessorSymbols: [], transformers: autoViewScopeTransformers())
+        let transpiler = Transpiler(transpileFiles: [source, support], bridgeFiles: [], autoBridge: .public, isBridgeGatherEnabled: false, codebaseInfo: codebaseInfo, preprocessorSymbols: [], transformers: builtinKotlinTransformers())
         var kotlin = ""
         var messages: [Message] = []
         try await transpiler.transpile { transpilation in
@@ -406,7 +406,7 @@ final class ViewScopeTests: XCTestCase {
         """), ["B.Row"])
     }
 
-    func testEligibleView() async throws {
+    func testEligibleViewScopedByDefault() async throws {
         try await check(dependentModules: [try skipUIModule()], supportingSwift: supportingSwift, swift: """
         import SwiftUI
         struct V: View {
@@ -501,7 +501,7 @@ final class ViewScopeTests: XCTestCase {
                 return this.title == rhs.title && this.model === rhs.model && this.action === rhs.action && this.optionalAction === rhs.optionalAction && this._count.isIdentical(to = rhs._count) && this._bindable.wrappedValue === rhs._bindable.wrappedValue
             }
         }
-        """, transformers: autoViewScopeTransformers())
+        """)
     }
 
     func testIneligibleViewGetsNoComparison() async throws {
@@ -536,7 +536,7 @@ final class ViewScopeTests: XCTestCase {
                 this.title = title
             }
         }
-        """, transformers: autoViewScopeTransformers())
+        """)
     }
 
     func testEquatableViewKeepsItsEquality() async throws {
@@ -591,7 +591,7 @@ final class ViewScopeTests: XCTestCase {
 
             override fun androidAutoScopeInputsEqual(other: Any): Boolean = this == other
         }
-        """, transformers: autoViewScopeTransformers())
+        """)
     }
 
     func testGenericView() async throws {
@@ -648,7 +648,7 @@ final class ViewScopeTests: XCTestCase {
                 return this._value.isIdentical(to = rhs._value) && this.content === rhs.content
             }
         }
-        """, transformers: autoViewScopeTransformers())
+        """)
     }
 
     func testEqualityComparisons() async throws {
@@ -714,7 +714,7 @@ final class ViewScopeTests: XCTestCase {
                 return this.other == rhs.other && this.item == rhs.item && this.names == rhs.names && this.titled === rhs.titled && this.model === rhs.model && this.value === rhs.value && this.size == rhs.size
             }
         }
-        """, transformers: autoViewScopeTransformers())
+        """)
     }
 
     func testNestedViews() async throws {
@@ -777,7 +777,7 @@ final class ViewScopeTests: XCTestCase {
                 }
             }
         }
-        """, transformers: autoViewScopeTransformers())
+        """)
     }
 
     func testHashFunctionKeepsEquality() async throws {
@@ -830,10 +830,10 @@ final class ViewScopeTests: XCTestCase {
 
             override fun androidAutoScopeInputsEqual(other: Any): Boolean = this == other
         }
-        """, transformers: autoViewScopeTransformers())
+        """)
     }
 
-    func testOffByDefault() async throws {
+    func testAutoViewScopeDisabled() async throws {
         try await check(dependentModules: [try skipUIModule()], supportingSwift: supportingSwift, swift: """
         import SwiftUI
         struct V: View {
@@ -869,7 +869,7 @@ final class ViewScopeTests: XCTestCase {
                 this.title = title
             }
         }
-        """)
+        """, transformers: transformersWithoutAutoViewScope())
     }
 
     func testViewScopeDirective() async throws {
@@ -911,7 +911,7 @@ final class ViewScopeTests: XCTestCase {
                 return this.title == rhs.title
             }
         }
-        """)
+        """, transformers: transformersWithoutAutoViewScope())
     }
 
     func testNoViewScopeDirective() async throws {
@@ -951,7 +951,7 @@ final class ViewScopeTests: XCTestCase {
                 this.title = title
             }
         }
-        """, transformers: autoViewScopeTransformers())
+        """)
     }
 
     func testViewScopeUnavailable() async throws {
@@ -992,7 +992,7 @@ final class ViewScopeTests: XCTestCase {
                 this.title = title
             }
         }
-        """, transformers: autoViewScopeTransformers())
+        """)
     }
 
     func testUnresolvedPropertyTypes() async throws {

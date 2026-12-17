@@ -35,7 +35,7 @@ struct TranspilationConfig : Codable {
     /// Resource declarations with optional mode ("process" or "copy")
     var resources: [ResourceConfig]?
     /// Whether to evaluate eligible SwiftUI views in their own view scope automatically, so that their bodies only run
-    /// when their inputs or the state they read change (experimental)
+    /// when their inputs or the state they read change. Enabled by default when SkipUI supports view scopes.
     var autoviewscope: Bool?
 
     func isAutoBridgingEnabled() -> Bool {
