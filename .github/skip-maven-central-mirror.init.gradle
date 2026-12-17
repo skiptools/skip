@@ -12,13 +12,11 @@ def addFirstRepositories = { repos ->
 beforeSettings { settings ->
     addFirstRepositories(settings.pluginManagement.repositories)
     addFirstRepositories(settings.dependencyResolutionManagement.repositories)
-}
-settingsEvaluated { settings ->
-    // Gradle only falls back to the Plugin Portal when a build declares no plugin repositories
+    // Settings plugins resolve before settingsEvaluated. Preserve the implicit Plugin Portal
+    // only until the build declares its own plugin repositories.
     def plugins = settings.pluginManagement.repositories
-    if (plugins.every { it.name in ['GoogleFirst', 'MavenCentralMirror'] }) {
-        plugins.gradlePluginPortal()
-    }
+    def portal = plugins.gradlePluginPortal { name = 'DefaultPluginPortal' }
+    plugins.whenObjectAdded { plugins.remove(portal) }
 }
 
 // Skip's generated plugin build declares project repositories, overriding the settings above.
