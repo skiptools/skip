@@ -1,8 +1,63 @@
+import Foundation
+
 /// Translate SwiftUI to syntactically correct Kotlin.
 ///
 /// We rely on our UI libraries to provide the implementation of the SwiftUI-like API that this translation will result in.
-final class KotlinSwiftUITransformer: KotlinTransformer {
-    func apply(to syntaxTree: KotlinSyntaxTree, translator: KotlinTranslator) -> [KotlinTransformerOutput] {
+public final class KotlinSwiftUITransformer: KotlinTransformer {
+    /// Whether to evaluate eligible views in their own SkipUI view scope automatically, and generate the view equality
+    /// that lets Compose skip them.
+    ///
+    /// Views marked `// SKIP @viewscope` are scoped even when this is off, and views marked `// SKIP @noviewscope` are
+    /// never scoped.
+    /// A nil setting enables scopes when supported and silently falls back with older SkipUI versions.
+    public var isAutoViewScopeEnabled: Bool?
+
+    /// The name of the SkipUI marker protocol for views to evaluate in their own view scope.
+    static let viewScopeProtocolName = "AndroidAutoScope"
+    /// The name of the `AndroidAutoScope` function that decides whether a view's scope can skip it.
+    static let viewScopeComparisonFunctionName = "androidAutoScopeInputsEqual"
+    /// The alias under which generated code imports SkipUI's `isAndroidAutoScoped`, which takes precedence over anything
+    /// else with that name, such as a function in the same package, without qualifying it with `skip.`, which a property
+    /// named `skip` would hide.
+    static let viewScopeCheckAlias = "skipUIIsAndroidAutoScoped"
+
+    private var viewScopeInfo = ViewScopeInfo()
+    private var isViewScopeAvailable = false
+    /// Whether we've warned that SkipUI doesn't support view scopes. We warn once per module.
+    private var hasWarnedViewScopeUnavailable = false
+    private let viewScopeUnavailableWarningLock = NSLock()
+
+    public init() {
+    }
+
+    public func gather(from syntaxTree: SyntaxTree) {
+        // Gather even when auto scoping is off, for views marked // SKIP @viewscope
+        viewScopeInfo.gather(from: syntaxTree)
+    }
+
+    /// Record the declarations in a hand-written Kotlin source file in the module, which could shadow SkipUI's views.
+    public func gather(kotlinSource: String) {
+        viewScopeInfo.gather(kotlinSource: kotlinSource)
+    }
+
+    public func prepareForUse(codebaseInfo: CodebaseInfo?) {
+        viewScopeInfo.resolveEligibility(codebaseInfo: codebaseInfo)
+        // Older versions of SkipUI don't support view scopes
+        isViewScopeAvailable = codebaseInfo?.lookup(name: Self.viewScopeProtocolName, qualifiedMatch: true).contains { $0.declarationType == .protocolDeclaration && $0.moduleName == ViewScopeInfo.skipUIModuleName } == true
+    }
+
+    /// Whether to warn that SkipUI doesn't support view scopes. Returns true only once, because we apply to files concurrently.
+    private func shouldWarnViewScopeUnavailable() -> Bool {
+        viewScopeUnavailableWarningLock.lock()
+        defer { viewScopeUnavailableWarningLock.unlock() }
+        guard !hasWarnedViewScopeUnavailable else {
+            return false
+        }
+        hasWarnedViewScopeUnavailable = true
+        return true
+    }
+
+    public func apply(to syntaxTree: KotlinSyntaxTree, translator: KotlinTranslator) -> [KotlinTransformerOutput] {
         // No need to transpile SwiftUI if not a full build
         guard translator.codebaseInfo != nil else {
             return []
@@ -25,12 +80,20 @@ final class KotlinSwiftUITransformer: KotlinTransformer {
             }
         }
         if needsTranslation {
-            let visitor = TranslateVisitor(translator: translator)
+            // Kotlin imports, such as `import androidx.compose.ui.graphics.Color` in an `#if SKIP` block, take precedence
+            // over the Swift types that we resolve their names to. And we can't analyze raw Kotlin that could do the same
+            let kotlinImportedNames = Set(syntaxTree.root.statements.compactMap { ($0 as? KotlinImportDeclaration)?.isKotlinImport == true ? ($0 as! KotlinImportDeclaration).modulePath.last : nil })
+            let hasTopLevelRawKotlin = syntaxTree.root.statements.contains { $0.extras?.hasRawKotlin == true }
+            let viewScope = ViewScopeContext(isAutoEnabled: isAutoViewScopeEnabled ?? isViewScopeAvailable, isAvailable: isViewScopeAvailable, shouldWarnUnavailable: shouldWarnViewScopeUnavailable, kotlinImportedNames: kotlinImportedNames, hasTopLevelRawKotlin: hasTopLevelRawKotlin, info: viewScopeInfo)
+            let visitor = TranslateVisitor(translator: translator, viewScope: viewScope)
             syntaxTree.root.visit(ifSkipBlockContent: syntaxTree.isBridgeFile, perform: visitor.visit)
             // Add Compose imports to the generated Kotlin for any transpiled SwiftUI, or for bridged files that define
             // transpiled views. We don't yet support bridging other transpiled SwiftUI constructs
             if !isInSkipUI && (!syntaxTree.isBridgeFile || visitor.hasSwiftUIViews) {
                 addKotlinComposeDependencies(to: syntaxTree)
+            }
+            if visitor.hasViewScopeCheck {
+                syntaxTree.dependencies.imports.insert("skip.ui.isAndroidAutoScoped as \(Self.viewScopeCheckAlias)")
             }
         }
         return []
@@ -108,14 +171,29 @@ private func isSwiftUIType(named: String, declaration: KotlinClassDeclaration? =
             .contains { $0.isNamed(named, moduleName: "SwiftUI") }
 }
 
+/// What a visitor needs to know to scope views.
+private struct ViewScopeContext {
+    let isAutoEnabled: Bool
+    let isAvailable: Bool
+    let shouldWarnUnavailable: () -> Bool
+    /// The names of types that the file imports from Kotlin.
+    let kotlinImportedNames: Set<String>
+    let hasTopLevelRawKotlin: Bool
+    let info: ViewScopeInfo
+}
+
 private final class TranslateVisitor {
     private let translator: KotlinTranslator
+    private let viewScope: ViewScopeContext
 
-    init(translator: KotlinTranslator) {
+    init(translator: KotlinTranslator, viewScope: ViewScopeContext) {
         self.translator = translator
+        self.viewScope = viewScope
     }
 
     private(set) var hasSwiftUIViews = false
+    /// Whether we generated a call to SkipUI's `isAndroidAutoScoped`.
+    private(set) var hasViewScopeCheck = false
 
     func visit(_ node: KotlinSyntaxNode) -> VisitResult<KotlinSyntaxNode> {
         if let classDeclaration = node as? KotlinClassDeclaration {
@@ -347,9 +425,16 @@ private final class TranslateVisitor {
         let bindableVariables = variableDeclarations.filter { $0.attributes.contains(.bindable) || $0.attributes.contains(.observedObject) }
         let appStorageVariables = variableDeclarations.filter { $0.attributes.contains(.appStorage) }
         let scaledMetricVariables = variableDeclarations.filter { $0.attributes.contains(.scaledMetric) }
+        let viewScopeGeneration = isModifier ? ViewScopeGeneration() : viewScopeGeneration(for: classDeclaration)
         if !stateVariables.isEmpty || !focusStateVariables.isEmpty || !environmentVariables.isEmpty || !appStorageVariables.isEmpty {
-            let evaluateFunction = synthesizeEvaluateFunction(isModifier: isModifier, stateVariables: stateVariables, focusStateVariables: focusStateVariables, environmentVariables: environmentVariables, appStorageVariables: appStorageVariables)
+            let evaluateFunction = synthesizeEvaluateFunction(isModifier: isModifier, isViewScoped: viewScopeGeneration.isScoped, stateVariables: stateVariables, focusStateVariables: focusStateVariables, environmentVariables: environmentVariables, appStorageVariables: appStorageVariables)
             classDeclaration.insert(statements: [evaluateFunction], after: body)
+        }
+        if viewScopeGeneration.isScoped {
+            classDeclaration.inherits.append(.module(ViewScopeInfo.skipUIModuleName, .named(KotlinSwiftUITransformer.viewScopeProtocolName, [])))
+        }
+        if let comparison = viewScopeGeneration.comparison {
+            synthesizeScopeComparison(for: classDeclaration, comparison: comparison)
         }
 
         for stateVariable in stateVariables {
@@ -377,8 +462,277 @@ private final class TranslateVisitor {
         }
     }
 
+    /// What to generate so that SkipUI can evaluate a view in its own view scope.
+    private struct ViewScopeGeneration {
+        /// Whether to mark the view to evaluate in its own view scope.
+        var isScoped = false
+        /// How the view's scope decides that the view is unchanged, so that Compose can skip it, or `nil` to always
+        /// evaluate the view when its parent does.
+        var comparison: ScopeComparison?
+    }
+
+    private enum ScopeComparison {
+        /// Compare properties: declare the given local values, then check the given conditions.
+        case properties(declarations: [String], conditions: [String])
+        /// Use the view's own equality.
+        case equality
+    }
+
+    private func viewScopeGeneration(for classDeclaration: KotlinClassDeclaration) -> ViewScopeGeneration {
+        // We don't scope bridged native views
+        guard classDeclaration.declarationType == .structDeclaration, !translator.syntaxTree.isBridgeFile else {
+            return ViewScopeGeneration()
+        }
+        let name = classDeclaration.signature.name
+        // Only views with a `some View` body, not e.g. ToolbarContent
+        guard viewScope.info.viewNames.contains(name), !viewScope.info.isOptedOut(name) else {
+            return ViewScopeGeneration()
+        }
+        guard viewScope.isAutoEnabled || classDeclaration.attributes.contains(directive: KotlinDirective.viewscope) else {
+            return ViewScopeGeneration()
+        }
+        guard viewScope.isAvailable else {
+            if viewScope.info.eligibleViewNames.contains(name) && viewScope.shouldWarnUnavailable() {
+                classDeclaration.messages.append(.kotlinSwiftUIViewScopeUnavailable(classDeclaration, source: translator.syntaxTree.source))
+            }
+            return ViewScopeGeneration()
+        }
+        guard let codebaseInfo = translator.codebaseInfo else {
+            return ViewScopeGeneration()
+        }
+        // Respect any existing equality or hashing
+        let hasEquals = codebaseInfo.typeInfos(forNamed: classDeclaration.signature).contains { $0.members.contains { $0.isEqualsFunction || $0.isHashFunction } }
+        let isEquatable = codebaseInfo.global.protocolSignatures(forNamed: classDeclaration.signature).contains(where: \.isEquatable)
+        // E.g. `#if SKIP` overrides, or functions that earlier transformers generated
+        let hasKotlinEquals = classDeclaration.members.contains { ($0 as? KotlinFunctionDeclaration).map { $0.name == "equals" || $0.name == "hashCode" } == true }
+
+        var generation = ViewScopeGeneration()
+        guard viewScope.info.eligibleViewNames.contains(name) else {
+            return generation
+        }
+        generation.isScoped = true
+        if hasEquals || isEquatable || hasKotlinEquals {
+            generation.comparison = .equality
+        } else if let (declarations, conditions) = viewEqualityConditions(for: classDeclaration) {
+            generation.comparison = .properties(declarations: declarations, conditions: conditions)
+        }
+        // Otherwise we can't safely compare the view's properties, so its scope re-evaluates it whenever its parent
+        // does. The scope still re-evaluates it alone when its own state changes
+        return generation
+    }
+
+    /// The comparisons of the properties of a view that its parent supplies, as SwiftUI makes when deciding whether to
+    /// re-evaluate a view's body, or `nil` if we can't compare them safely.
+    ///
+    /// - Property wrappers that the view manages itself, such as `@State` and `@Environment`, are left out: SkipUI
+    ///   syncs them from remembered state while evaluating the view, and Compose invalidates the view's scope when they
+    ///   change.
+    /// - `@Binding`s compare their getter and setter closures by identity.
+    /// - `@ObservedObject` and `@Bindable` properties compare by identity.
+    /// - Views compare by identity: the view's body could read another view's properties, including the state that its
+    ///   scope comparison leaves out, even through a generic constraint or a cast.
+    /// - Properties of types we know are values compare with `==`. Closures, classes, and protocol and unconstrained
+    ///   generic types that could hold class instances compare by identity, which SwiftUI does for class instances: a
+    ///   class's own `==` might ignore properties that the view displays. We don't compare views with properties of
+    ///   structs that have a hand-written `==` in this module, for the same reason.
+    /// - We don't compare views with properties of types we can't resolve, such as Kotlin types in `#if SKIP` blocks:
+    ///   Kotlin doesn't allow identity comparisons of value classes, and their `equals` could ignore what the view
+    ///   displays. Nor do we compare views that use raw Kotlin, such as `SKIP DECLARE`, which could rename properties or
+    ///   declare their own equality.
+    private func viewEqualityConditions(for classDeclaration: KotlinClassDeclaration) -> (declarations: [String], conditions: [String])? {
+        guard !viewScope.hasTopLevelRawKotlin && !hasRawKotlin(classDeclaration) && !classDeclaration.members.contains(where: hasRawKotlin) else {
+            return nil
+        }
+        let rhs = "rhs"
+        var declarations: [String] = []
+        var conditions: [String] = []
+        for member in classDeclaration.members {
+            guard let variable = member as? KotlinVariableDeclaration, !variable.isStatic && !variable.isGenerated && variable.getter == nil else {
+                continue
+            }
+            // Comparing a lazy property would initialize it
+            guard !variable.modifiers.isLazy else {
+                return nil
+            }
+            let attributes = variable.attributes
+            let name = variable.propertyName
+            if attributes.stateAttribute != nil || attributes.environmentAttribute != nil || attributes.contains(.focusState) || attributes.contains(.gestureState) || attributes.contains(.appStorage) {
+                continue
+            } else if attributes.contains(.binding) {
+                conditions.append("this._\(name).isIdentical(to = \(rhs)._\(name))")
+            } else if attributes.contains(.bindable) || attributes.contains(.observedObject) {
+                conditions.append("this._\(name).wrappedValue === \(rhs)._\(name).wrappedValue")
+            } else if isViewType(variable.propertyType, in: classDeclaration) {
+                // The body could read the view's properties, including state that its own scope comparison leaves out,
+                // so compare views by identity. A view in the body still has its own scope
+                conditions.append("this.\(name) === \(rhs).\(name)")
+            } else if attributes.contains(.scaledMetric) || isValue(variable.propertyType, in: classDeclaration) {
+                conditions.append("this.\(name) == \(rhs).\(name)")
+            } else if isReference(variable.propertyType, in: classDeclaration) {
+                conditions.append("this.\(name) === \(rhs).\(name)")
+            } else if case .array(let elementType?) = withoutTypealiases(variable.propertyType), isReference(elementType, in: classDeclaration) {
+                // Skip copies arrays on assignment, so compare their elements by identity
+                // Local values rather than a scope function such as `run`, which a member could hide
+                let lhsArray = "lhs_\(name)"
+                let rhsArray = "rhs_\(name)"
+                declarations.append("val \(lhsArray) = this.\(name)")
+                declarations.append("val \(rhsArray) = \(rhs).\(name)")
+                conditions.append("\(lhsArray).count == \(rhsArray).count && (0 until \(lhsArray).count).all { \(lhsArray)[it] === \(rhsArray)[it] }")
+            } else {
+                return nil
+            }
+        }
+        return (declarations, conditions)
+    }
+
+    private func hasRawKotlin(_ statement: KotlinStatement) -> Bool {
+        return statement.extras?.hasRawKotlin == true
+    }
+
+    /// Generate the SkipUI `AndroidAutoScope` function that decides whether the view's scope can skip it.
+    ///
+    /// We don't override `equals`: the comparison leaves out the state the view manages itself, which would make e.g.
+    /// views held in `@State` compare equal when they aren't.
+    private func synthesizeScopeComparison(for classDeclaration: KotlinClassDeclaration, comparison: ScopeComparison) {
+        var statements: [KotlinStatement] = []
+        switch comparison {
+        case .equality:
+            statements.append(KotlinRawStatement(sourceCode: "return this == other"))
+        case .properties(let declarations, let conditions):
+            // Cast to the type of `this` rather than naming the view's type, which a generic parameter, nested type, or
+            // Kotlin import with the same name could hide. This also gives the other view our own generic types, so that
+            // e.g. Binding<T>.isIdentical accepts its bindings
+            statements.append(KotlinRawStatement(sourceCode: "@Suppress(\"UNCHECKED_CAST\") fun <T : Any> sameClass(view: T, other: Any): T? = if (view.javaClass == other.javaClass) other as T else null"))
+            statements.append(KotlinRawStatement(sourceCode: "val rhs = sameClass(this, other) ?: return false"))
+            statements += declarations.map { KotlinRawStatement(sourceCode: $0) }
+            statements.append(KotlinRawStatement(sourceCode: "return " + (conditions.isEmpty ? "true" : conditions.joined(separator: " && "))))
+        }
+
+        let function = KotlinFunctionDeclaration(name: KotlinSwiftUITransformer.viewScopeComparisonFunctionName)
+        function.parameters = [.init(externalLabel: "other", declaredType: .any)]
+        function.returnType = .bool
+        function.modifiers.visibility = .public
+        function.modifiers.isOverride = true
+        function.isGenerated = true
+        function.extras = .singleNewline
+        function.body = KotlinCodeBlock(statements: statements)
+        classDeclaration.members.append(function)
+        function.parent = classDeclaration
+        function.assignParentReferences()
+    }
+
+    /// Whether the given property type is one whose values we can safely and usefully compare by identity in Kotlin.
+    ///
+    /// Not structs or collections: Skip copies them on assignment, so they'd never be identical.
+    private func isReference(_ type: TypeSignature, in classDeclaration: KotlinClassDeclaration) -> Bool {
+        switch type {
+        case .function, .any, .anyObject, .composition, .existential, .metaType:
+            return true
+        case .optional(let type), .unwrappedOptional(let type), .typealiased(_, let type):
+            return isReference(type, in: classDeclaration)
+        case .named, .member, .module:
+            if classDeclaration.generics.entries.contains(where: { $0.name == type.name }) {
+                return true
+            }
+            guard !isKotlinImported(type) else {
+                return false
+            }
+            // Types we can't resolve could be Kotlin value classes, which don't allow identity comparisons
+            guard let declarationType = translator.codebaseInfo?.declarationType(forNamed: type, unknownTypealiasFallback: .typealiasDeclaration)?.type else {
+                return false
+            }
+            switch declarationType {
+            case .classDeclaration, .actorDeclaration, .protocolDeclaration, .enumDeclaration:
+                return true
+            default:
+                return false
+            }
+        default:
+            return false
+        }
+    }
+
+    /// Whether the given property type is one whose values we know compare by value, so that equal values display the
+    /// same way.
+    private func isValue(_ type: TypeSignature, in classDeclaration: KotlinClassDeclaration) -> Bool {
+        // A view's == can ignore properties that a body reads, e.g. by comparing only IDs, and views generally compare
+        // by identity, so neither views nor collections of them are values
+        if isViewType(type, in: classDeclaration) {
+            return false
+        }
+        switch type {
+        case .bool, .character, .double, .float, .int, .int8, .int16, .int32, .int64, .int128, .uint, .uint8, .uint16, .uint32, .uint64, .uint128, .string:
+            return true
+        case .optional(let type), .unwrappedOptional(let type), .typealiased(_, let type):
+            return isValue(type, in: classDeclaration)
+        case .array(let elementType), .set(let elementType), .range(let elementType):
+            return elementType.map { isValue($0, in: classDeclaration) } == true
+        case .dictionary(let keyType, let valueType):
+            return keyType.map { isValue($0, in: classDeclaration) } == true && valueType.map { isValue($0, in: classDeclaration) } == true
+        case .tuple(_, let types):
+            return types.allSatisfy { isValue($0, in: classDeclaration) }
+        case .named, .member, .module:
+            guard !classDeclaration.generics.entries.contains(where: { $0.name == type.name }), !isKotlinImported(type), let codebaseInfo = translator.codebaseInfo, let (declarationType, _) = codebaseInfo.declarationType(forNamed: type) else {
+                return false
+            }
+            switch declarationType {
+            case .structDeclaration, .enumDeclaration:
+                // A hand-written `==` might ignore what the view displays, e.g. by comparing only IDs. We trust Skip's own,
+                // e.g. for `Date`. We can't compare structs by identity instead, because Skip copies them on assignment
+                if codebaseInfo.typeInfos(forNamed: type).contains(where: { typeInfo in typeInfo.moduleName.map { !ViewScopeInfo.skipModuleNames.contains($0) } != false && typeInfo.members.contains(where: \.isEqualsFunction) }) {
+                    return false
+                }
+                return true
+            default:
+                return false
+            }
+        default:
+            return false
+        }
+    }
+
+    private func withoutTypealiases(_ type: TypeSignature) -> TypeSignature {
+        if case .typealiased(_, let type) = type {
+            return withoutTypealiases(type)
+        }
+        return type
+    }
+
+    private func isKotlinImported(_ type: TypeSignature) -> Bool {
+        let components = type.name.split(separator: ".").map(String.init)
+        guard let baseName = components.first, let lastName = components.last else {
+            return false
+        }
+        // Raw Kotlin could also declare a type as e.g. a value class
+        return viewScope.kotlinImportedNames.contains(baseName) || viewScope.info.isDeclaredInRawKotlin(lastName)
+    }
+
+    /// Whether the given property type is a view.
+    private func isViewType(_ type: TypeSignature, in classDeclaration: KotlinClassDeclaration) -> Bool {
+        switch type {
+        case .optional(let type), .unwrappedOptional(let type), .typealiased(_, let type):
+            return isViewType(type, in: classDeclaration)
+        case .existential(_, let type):
+            return isView(type)
+        case .named, .member, .module:
+            if let generic = classDeclaration.generics.entries.first(where: { $0.name == type.name }) {
+                return generic.inherits.contains { isView($0) }
+            }
+            guard !isKotlinImported(type), let codebaseInfo = translator.codebaseInfo else {
+                return false
+            }
+            return isView(type) || codebaseInfo.global.protocolSignatures(forNamed: type).contains { isView($0) }
+        default:
+            return false
+        }
+    }
+
+    private func isView(_ type: TypeSignature) -> Bool {
+        return type.isNamed("View", moduleName: "SwiftUI", generics: [])
+    }
+
     /// Create an override of the SkipUI `Evaluate` function on views and modifiers to handle state synchronization, etc.
-    private func synthesizeEvaluateFunction(isModifier: Bool, stateVariables: [KotlinVariableDeclaration], focusStateVariables: [KotlinVariableDeclaration], environmentVariables: [KotlinVariableDeclaration], appStorageVariables: [KotlinVariableDeclaration]) -> KotlinStatement {
+    private func synthesizeEvaluateFunction(isModifier: Bool, isViewScoped: Bool, stateVariables: [KotlinVariableDeclaration], focusStateVariables: [KotlinVariableDeclaration], environmentVariables: [KotlinVariableDeclaration], appStorageVariables: [KotlinVariableDeclaration]) -> KotlinStatement {
         let evaluateFunction = KotlinFunctionDeclaration(name: "Evaluate")
         evaluateFunction.modifiers.visibility = .public
         evaluateFunction.modifiers.isOverride = true
@@ -395,7 +749,17 @@ private final class TranslateVisitor {
         evaluateFunction.isGenerated = true
         evaluateFunction.extras = .singleNewline
 
-        var statements = syncStateStatements(stateVariables: stateVariables, focusStateVariables: focusStateVariables, environmentVariables: environmentVariables, appStorageVariables: appStorageVariables)
+        var statements: [KotlinStatement] = []
+        if isViewScoped {
+            // Defer to the view scope before syncing state, which we'll do when evaluating the view within its scope
+            statements.append(KotlinRawStatement(sourceCode: "if (\(KotlinSwiftUITransformer.viewScopeCheckAlias)(this, options)) return super.Evaluate(context, options)"))
+            hasViewScopeCheck = true
+        }
+        let syncStatements = syncStateStatements(stateVariables: stateVariables, focusStateVariables: focusStateVariables, environmentVariables: environmentVariables, appStorageVariables: appStorageVariables)
+        if !statements.isEmpty {
+            syncStatements.first?.extras = .singleNewline
+        }
+        statements += syncStatements
 
         let superInvocation: KotlinStatement
         if isModifier {
