@@ -303,8 +303,8 @@ private func settingsGradleContent() -> String {
 """
 pluginManagement {
     repositories {
-        mavenCentral()
         gradlePluginPortal()
+        mavenCentral()
         google()
     }
 }
