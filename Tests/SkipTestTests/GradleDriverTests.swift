@@ -82,6 +82,61 @@ final class GradleDriverTests: XCTestCase {
         XCTAssertEqual("TEST-skip.repro.ConnectedTests.xml", parsed.resultFiles.first?.lastPathComponent)
     }
 
+    // Verifies that the source hashes of linked dependency modules are found through a linked project folder, and change with a dependency.
+    func testDependencySourceHashes() throws {
+        let fm = FileManager.default
+        let tempRoot = try fm.createTmpDir(name: "DependencySourceHashes")
+        let outputs = tempRoot.appendingPathComponent(".build/plugins/outputs", isDirectory: true)
+        let project = outputs.appendingPathComponent("app/AppTests/destination/skipstone", isDirectory: true)
+        let dependency = outputs.appendingPathComponent("skip-lib/SkipLib/destination/skipstone", isDirectory: true)
+        try fm.createDirectory(at: project.appendingPathComponent("App"), withIntermediateDirectories: true)
+        try fm.createDirectory(at: dependency.appendingPathComponent("SkipLib"), withIntermediateDirectories: true)
+        try fm.createSymbolicLink(atPath: project.appendingPathComponent("SkipLib").path, withDestinationPath: "../../../../skip-lib/SkipLib/destination/skipstone/SkipLib")
+        // the harness reaches the project through a link such as Skip/build/app
+        let linkFolder = tempRoot.appendingPathComponent("Skip/build", isDirectory: true)
+        try fm.createDirectory(at: linkFolder, withIntermediateDirectories: true)
+        try fm.createSymbolicLink(at: linkFolder.appendingPathComponent("app"), withDestinationURL: outputs.appendingPathComponent("app"))
+        let linkedProject = linkFolder.appendingPathComponent("app/AppTests/destination/skipstone", isDirectory: true)
+
+        XCTAssertNil(GradleDriver.dependencySourceHashes(projectFolder: linkedProject), "a dependency without a .sourcehash file")
+
+        let hashFile = dependency.appendingPathComponent(".SkipLib.sourcehash")
+        try Data("1".utf8).write(to: hashFile)
+        let hashes = try XCTUnwrap(GradleDriver.dependencySourceHashes(projectFolder: linkedProject))
+        XCTAssertEqual(hashes, GradleDriver.dependencySourceHashes(projectFolder: linkedProject))
+
+        try Data("2".utf8).write(to: hashFile)
+        XCTAssertNotEqual(hashes, GradleDriver.dependencySourceHashes(projectFolder: linkedProject))
+    }
+
+    // Verifies that Gradle compiles all modules again only until the hashes of the changed dependencies are saved for the same actions.
+    func testCheckDependencySourceHashes() throws {
+        let fm = FileManager.default
+        let tempRoot = try fm.createTmpDir(name: "CheckDependencySourceHashes")
+        let project = tempRoot.appendingPathComponent("project", isDirectory: true)
+        let dependency = tempRoot.appendingPathComponent("skip-lib/skipstone", isDirectory: true)
+        try fm.createDirectory(at: project, withIntermediateDirectories: true)
+        try fm.createDirectory(at: dependency.appendingPathComponent("SkipLib"), withIntermediateDirectories: true)
+        try fm.createSymbolicLink(at: project.appendingPathComponent("SkipLib"), withDestinationURL: dependency.appendingPathComponent("SkipLib"))
+        let hashFile = dependency.appendingPathComponent(".SkipLib.sourcehash")
+        try Data("1".utf8).write(to: hashFile)
+
+        guard case .changed(let hashes, let url) = GradleDriver.checkDependencySourceHashes(projectFolder: project, actions: ["testDebug"]) else {
+            return XCTFail("no hashes were saved, so all modules must compile")
+        }
+        try fm.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try hashes.write(to: url)
+
+        XCTAssertEqual(.unchanged, GradleDriver.checkDependencySourceHashes(projectFolder: project, actions: ["testDebug"]))
+        XCTAssertNotEqual(.unchanged, GradleDriver.checkDependencySourceHashes(projectFolder: project, actions: ["testRelease"]), "another build variant")
+
+        try Data("2".utf8).write(to: hashFile)
+        XCTAssertNotEqual(.unchanged, GradleDriver.checkDependencySourceHashes(projectFolder: project, actions: ["testDebug"]))
+
+        try fm.removeItem(at: hashFile)
+        XCTAssertEqual(.unknown, GradleDriver.checkDependencySourceHashes(projectFolder: project, actions: ["testDebug"]))
+    }
+
     // Verifies flavored connected tasks resolve results from the matching variant folder such as freeDebug.
     func testConnectedAndroidResultFoldersSupportFlavorVariants() throws {
         let tempRoot = try FileManager.default.createTmpDir(name: "ConnectedGradleFlavorResults")
