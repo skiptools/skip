@@ -566,6 +566,73 @@ final class SwiftUITests: XCTestCase {
         """)
     }
 
+    func testGenericViewBuilderInExtension() async throws {
+        try await check(supportingSwift: baseSupportingSwift, swift: """
+        import SwiftUI
+        struct Container<Content: View>: View {
+            let content: () -> Content
+        }
+
+        private extension Container {
+            func row() -> some View {
+                VStack {
+                    self.content()
+                }
+            }
+        }
+        """, kotlin: genericContainerKotlin)
+    }
+
+    func testGenericViewBuilderInSeparateFileExtension() async throws {
+        try await check(supportingSwift: baseSupportingSwift + """
+
+        extension Container {
+            func row() -> some View {
+                VStack {
+                    self.content()
+                }
+            }
+        }
+        """, swift: """
+        import SwiftUI
+        struct Container<Content: View>: View {
+            let content: () -> Content
+        }
+        """, kotlin: genericContainerKotlin)
+    }
+
+    private var genericContainerKotlin: String {
+        """
+        import androidx.compose.runtime.Composable
+        import androidx.compose.runtime.getValue
+        import androidx.compose.runtime.mutableStateOf
+        import androidx.compose.runtime.remember
+        import androidx.compose.runtime.saveable.Saver
+        import androidx.compose.runtime.saveable.rememberSaveable
+        import androidx.compose.runtime.setValue
+
+        import skip.ui.*
+        import skip.foundation.*
+        import skip.model.*
+        internal class Container<Content>: View where Content: View {
+            internal val content: () -> Content
+
+            internal fun row(): View {
+                return VStack { ->
+                    ComposeBuilder { composectx: ComposeContext ->
+                        this.content().Compose(composectx)
+                        ComposeResult.ok
+                    }
+                }
+            }
+
+            constructor(content: () -> Content) {
+                this.content = content
+            }
+        }
+        """
+    }
+
     func testTypeInferenceMessage() async throws {
         try await checkProducesMessage(swift: """
         import SwiftUI

@@ -37,9 +37,15 @@ struct TypeInferenceContext {
     /// Return a context for evaluating members of the given type.
     func pushing(_ typeDeclaration: TypeDeclaration) -> TypeInferenceContext {
         var context = self
-        let typeSignature = typeDeclaration.generics.selfType ?? typeDeclaration.signature
+        var typeSignature = typeDeclaration.generics.selfType ?? typeDeclaration.signature
+        var typeGenerics = typeDeclaration.generics
+        // Extensions omit the generic parameters declared by the extended type.
+        if typeDeclaration is ExtensionDeclaration, typeGenerics.selfType == nil, let primary = codebaseInfo?.primaryTypeInfo(forNamed: typeSignature), !primary.generics.isEmpty {
+            typeGenerics = primary.generics.merge(extension: typeSignature, generics: typeGenerics)
+            typeSignature = primary.signature
+        }
         context.path.append(PathEntry(typeSignature: typeSignature, superSignature: typeDeclaration.type == .classDeclaration ? typeDeclaration.inherits.first : nil))
-        context.generics = context.generics.merge(overrides: typeDeclaration.generics, addNew: true)
+        context.generics = context.generics.merge(overrides: typeGenerics, addNew: true)
         return context
     }
 
