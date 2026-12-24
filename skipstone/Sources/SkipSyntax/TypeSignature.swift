@@ -1236,6 +1236,11 @@ indirect enum TypeSignature: CustomStringConvertible, Hashable, Codable {
             if moduleName == typeModule || typeModule == nil {
                 return type.or(typeSignature, replaceAny: replaceAny).withModuleName(moduleName)
             }
+        case .named(let name, let generics):
+            // A later inference pass can supply missing generic arguments, e.g. for self in a separate-file extension.
+            if !generics.isEmpty, case .named(let name2, let generics2) = strippedTypeSignature, name == name2, generics.count == generics2.count {
+                return .named(name, zip(generics, generics2).map { $0.or($1, replaceAny: replaceAny) })
+            }
         case .none:
             return typeSignature
         case .optional(let type):
