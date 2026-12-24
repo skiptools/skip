@@ -170,7 +170,7 @@ Skip 1.7.0*: skipstone plugin to: /Users/marc/Library/Developer/Xcode/DerivedDat
 >
 > When in doubt, always just quit Xcode manually and re-launch your workspace from the `skipstone` folder from the Terminal again, and then verify that the local build of `skipstone` is being used with the logging indicators above.
 
-## Automatic view scopes in Skip Lite
+## Automatic view scopes in Skip Lite and Skip Fuse
 
 With a version of SkipUI that supports `AndroidAutoScope`, skipstone gives eligible custom views their own Compose restart scopes by default. Compose can skip a child when its parent updates with unchanged inputs. State, environment and observable values read by the child can still trigger its own updates.
 
@@ -183,7 +183,13 @@ skip:
 
 Put `// SKIP @noviewscope` above a view struct to opt it out individually. Use `// SKIP @viewscope` to request a scope even when automatic scopes are off or the body fails the shape check. A scope hides the body’s contents from its parent, so avoid forcing one when the parent needs to inspect a child such as a lone `Text` or a `.tag` modifier.
 
-If a view defines its own equality, include every input that affects its output or actions. Android-only code should read Compose-tracked state so updates do not depend on a parent rerunning the body.
+In Skip Lite, if a view defines its own equality, include every input that affects its output or actions.
+
+In Skip Fuse, the Swift view stays in Swift. Skipstone generates a separate comparison for the scope, leaving the Kotlin peer’s equality and hashing unchanged. It compares accessible stored inputs explicitly typed as `String`, `Bool` or standard integer types in one call to Swift. Views with no parent inputs need only a Kotlin type check. Private `@State` and `@Environment` properties synchronized by the bridge do not count as parent inputs.
+
+A Fuse view with an unsupported input, such as a closure, `@Binding`, model or private stored value, can still get its own scope but runs whenever its parent does. A custom Swift `==` does not override this fallback. Generic Fuse views are excluded.
+
+In either mode, Android-only code should read Compose-tracked state so updates do not depend on a parent rerunning the body.
 
 ## Android SwiftUI imports
 

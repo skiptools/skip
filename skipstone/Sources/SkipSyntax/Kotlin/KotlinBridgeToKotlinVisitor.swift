@@ -1626,6 +1626,32 @@ final class KotlinBridgeToKotlinVisitor {
         return swift
     }
 
+    /// Keep both Java owners alive throughout the native call. JNI holds the receiver and the
+    /// extra object argument as local references even after Kotlin has extracted both pointers.
+    private func swiftUIScopeComparison(for declaration: KotlinClassDeclaration, inputs: [String]) -> ([KotlinStatement], [CDeclFunction]) {
+        let comparison = KotlinSwiftUITransformer.viewScopeComparisonFunctionName
+        let type = declaration.signature
+        let check = "override fun \(comparison)(other: Any): Boolean = other is \(type.kotlin)"
+        guard !inputs.isEmpty else {
+            return ([KotlinRawStatement(sourceCode: check)], [])
+        }
+        let name = "Swift_scopeInputsEqual"
+        let method = KotlinRawStatement(sourceCode: check + " && \(name)(Swift_peer, other.Swift_peer, other)")
+        let external = KotlinRawStatement(sourceCode: "private external fun \(name)(lhs: skip.bridge.SwiftObjectPointer, rhs: skip.bridge.SwiftObjectPointer, owner: Any): Boolean")
+        external.parent = declaration
+        let (cdecl, functionName) = CDeclFunction.declaration(for: external, isCompanion: false, name: name, translator: translator)
+        let pointer = TypeSignature.swiftObjectPointer(kotlin: false)
+        let signature = TypeSignature.function([.init(label: "lhs", type: pointer), .init(label: "rhs", type: pointer), .init(label: "owner", type: .javaObjectPointer)], .bool, APIFlags(), nil)
+        let conditions = inputs.map { "a.value.\($0) == b.value.\($0)" }
+        let body = [
+            "guard let a: SwiftValueTypeBox<\(type)> = lhs.pointee(), let b: SwiftValueTypeBox<\(type)> = rhs.pointee() else { return false }",
+            "return SkipBridge.assumeMainActorUnchecked {",
+            "    return " + conditions.joined(separator: " && "),
+            "}"
+        ]
+        return ([method, external], [CDeclFunction(name: functionName, cdecl: cdecl, signature: signature, body: body)])
+    }
+
     private func addSwiftUIImplementation(_ swiftUIType: TypeSignature.SwiftUIType, to classDeclaration: KotlinClassDeclaration, visibility: Modifiers.Visibility) -> (stateVariables: [(String, Attributes, Modifiers)], statements: [KotlinStatement], swift: [String], cdeclFunctions: [CDeclFunction]) {
         var statements: [KotlinStatement] = []
         var swift: [String] = []
@@ -1637,8 +1663,20 @@ final class KotlinBridgeToKotlinVisitor {
             }
             return (name, attributes, modifiers)
         }
+        var isScoped = false
+        if swiftUIType == .view, classDeclaration.declarationType == .structDeclaration,
+           let scope = syntaxTree.bridgeViewScope, let native = scope.info.nativeScopes[classDeclaration.signature.name],
+           scope.shouldScope(classDeclaration, source: syntaxTree.source) {
+            isScoped = true
+            classDeclaration.inherits.append(.named("skip.ui." + KotlinSwiftUITransformer.viewScopeProtocolName, []))
+            if let inputs = native.inputs(synced: Set(stateVariables.map { $0.0 }), shadowed: scope.info.nativeTypeNames) {
+                let (methods, functions) = swiftUIScopeComparison(for: classDeclaration, inputs: inputs)
+                statements += methods
+                cdeclFunctions += functions
+            }
+        }
         if !stateVariables.isEmpty {
-            statements += swiftUIEvaluate(swiftUIType, for: classDeclaration, stateVariables: stateVariables)
+            statements += swiftUIEvaluate(swiftUIType, for: classDeclaration, stateVariables: stateVariables, isScoped: isScoped)
             for (name, attributes, modifiers) in stateVariables {
                 var initStatements: [KotlinStatement] = []
                 var syncStatements: [KotlinStatement] = []
@@ -1676,7 +1714,7 @@ final class KotlinBridgeToKotlinVisitor {
         return (stateVariables, statements, swift, cdeclFunctions)
     }
 
-    private func swiftUIEvaluate(_ swiftUIType: TypeSignature.SwiftUIType, for classDeclaration: KotlinClassDeclaration, stateVariables: [(name: String, attributes: Attributes, modifiers: Modifiers)]) -> [KotlinStatement] {
+    private func swiftUIEvaluate(_ swiftUIType: TypeSignature.SwiftUIType, for classDeclaration: KotlinClassDeclaration, stateVariables: [(name: String, attributes: Attributes, modifiers: Modifiers)], isScoped: Bool) -> [KotlinStatement] {
         let functionDeclaration = KotlinFunctionDeclaration(name: "Evaluate")
         var functionParameters: [Parameter<KotlinExpression>] = []
         if swiftUIType != .view && swiftUIType != .toolbarContent {
@@ -1692,6 +1730,9 @@ final class KotlinBridgeToKotlinVisitor {
 
         let classType = ClassType(classDeclaration)
         var bodyKotlin: [String] = []
+        if isScoped {
+            bodyKotlin.append("if (skip.ui.isAndroidAutoScoped(this, options)) return super.Evaluate(context, options)")
+        }
         for (name, attributes, _) in stateVariables {
             if attributes.stateAttribute != nil || attributes.contains(.focusState) || attributes.contains(.gestureState) || attributes.contains(.appStorage) {
                 let supportTypeName = attributes.contains(.appStorage) ? "AppStorageSupport" : "StateSupport"
