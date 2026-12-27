@@ -29,12 +29,21 @@ struct UpgradeCommand: MessageCommand, ToolOptionsCommand {
     @OptionGroup(title: "Tool Options")
     var toolOptions: ToolOptions
 
+    /// The Homebrew command that upgrades the `skip` at the given path.
+    ///
+    /// Both homebrew-core's formula and the skiptools/skip tap's cask are named `skip`, and Homebrew resolves the bare
+    /// name to the formula, so an installed cask must be named in full.
+    static func brewUpgradeCommand(executablePath: String?) -> [String] {
+        let resolvedPath = executablePath.map { URL(fileURLWithPath: $0).resolvingSymlinksInPath().path } ?? ""
+        return resolvedPath.contains("/Caskroom/") ? ["brew", "upgrade", "--cask", "skiptools/skip/skip"] : ["brew", "upgrade", "skip"]
+    }
+
     func performCommand(with out: MessageQueue) async throws {
         let latestSkipVersion = await checkSkipUpdates(with: out)
         if latestSkipVersion == skipVersion {
             await out.yield(MessageBlock(status: .pass, "Skip \(skipVersion) is up to date."))
         } else if let latestSkipVersion = latestSkipVersion {
-            try await run(with: out, "Upgrade Skip to \(latestSkipVersion)", ["brew", "upgrade", "skip"], additionalEnvironment: ["HOMEBREW_AUTO_UPDATE_SECS": "0", "HOMEBREW_NO_INSTALL_CLEANUP": "1"])
+            try await run(with: out, "Upgrade Skip to \(latestSkipVersion)", Self.brewUpgradeCommand(executablePath: Bundle.main.executablePath), additionalEnvironment: ["HOMEBREW_AUTO_UPDATE_SECS": "0", "HOMEBREW_NO_INSTALL_CLEANUP": "1"])
         }
 
         // if we are currently in a package, update it

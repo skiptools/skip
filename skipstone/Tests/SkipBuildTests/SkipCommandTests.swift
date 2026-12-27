@@ -17,6 +17,22 @@ final class SkipCommandTests: XCTestCase {
         try await XCTAssertEqualAsync(["msg": "Skip Doctor"], skipstone(["doctor", "-jA"]).json().array?.first)
     }
 
+    func testBrewUpgradeCommand() throws {
+        let formulaCommand = ["brew", "upgrade", "skip"]
+        XCTAssertEqual(formulaCommand, UpgradeCommand.brewUpgradeCommand(executablePath: nil))
+        XCTAssertEqual(formulaCommand, UpgradeCommand.brewUpgradeCommand(executablePath: "/opt/homebrew/Cellar/skip/1.0.0/bin/skip"))
+
+        // Homebrew links a cask's binary into its prefix
+        let prefix = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: prefix) }
+        let binary = prefix.appendingPathComponent("Caskroom/skip/1.0.0/skip")
+        try FileManager.default.createDirectory(at: binary.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data().write(to: binary)
+        let link = prefix.appendingPathComponent("skip")
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: binary)
+        XCTAssertEqual(["brew", "upgrade", "--cask", "skiptools/skip/skip"], UpgradeCommand.brewUpgradeCommand(executablePath: link.path))
+    }
+
     func testLibInitZeroCommand() async throws {
         let (projectURL, projectTree) = try await skipInit(projectName: "zero-project", zero: true, mode: [.transpiledModel], moduleNames: "SomeModule")
         XCTAssertEqual(projectTree ?? "", """
