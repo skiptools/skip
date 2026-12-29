@@ -170,6 +170,21 @@ Skip 1.7.0*: skipstone plugin to: /Users/marc/Library/Developer/Xcode/DerivedDat
 >
 > When in doubt, always just quit Xcode manually and re-launch your workspace from the `skipstone` folder from the Terminal again, and then verify that the local build of `skipstone` is being used with the logging indicators above.
 
+## Automatic view scopes in Skip Lite
+
+With a version of SkipUI that supports `AndroidAutoScope`, skipstone gives eligible custom views their own Compose restart scopes by default. Compose can skip a child when its parent updates with unchanged inputs. State, environment and observable values read by the child can still trigger its own updates.
+
+To disable automatic scopes for one module, add the following to that module’s `Skip/skip.yml`. Dependencies use their own settings.
+
+```yaml
+skip:
+  autoviewscope: false
+```
+
+Put `// SKIP @noviewscope` above a view struct to opt it out individually. Use `// SKIP @viewscope` to request a scope even when automatic scopes are off or the body fails the shape check. A scope hides the body’s contents from its parent, so avoid forcing one when the parent needs to inspect a child such as a lone `Text` or a `.tag` modifier.
+
+If a view defines its own equality, include every input that affects its output or actions. Android-only code should read Compose-tracked state so updates do not depend on a parent rerunning the body.
+
 ## Android SwiftUI imports
 
 Generated native package manifests alias the Android `SwiftUI` compatibility target to

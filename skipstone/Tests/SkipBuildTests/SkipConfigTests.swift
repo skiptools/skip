@@ -8,6 +8,21 @@ import SkipDriveExternal // for AppBuildGradleAGPIssue
 #endif
 
 final class SkipConfigTests: XCTestCase {
+    func testAutoViewScopeConfiguration() throws {
+        let cases: [(String, Bool?)] = [
+            ("build: {}", nil),
+            ("skip:\n  mode: transpiled", nil),
+            ("skip:\n  autoviewscope: true", true),
+            ("skip:\n  autoviewscope: false", false),
+        ]
+        for (yaml, expected) in cases {
+            let config: SkipConfig = try XCTUnwrap(YAML.parse(yamls: yaml).first).json().decode()
+            let transformers = try SkipstoneCommand().createTransformers(for: config, with: [:])
+            let swiftUI = try XCTUnwrap(transformers.compactMap { $0 as? KotlinSwiftUITransformer }.first)
+            XCTAssertEqual(swiftUI.isAutoViewScopeEnabled, expected, yaml)
+        }
+    }
+
     func expectGradle(yaml configYAMLs: String, gradle expectedGradle: String, line: UInt = #line) throws {
         //if expectedGradle.isEmpty { return }
         //print("CHECKING YAML:", configYAMLs, separator: "\n")
