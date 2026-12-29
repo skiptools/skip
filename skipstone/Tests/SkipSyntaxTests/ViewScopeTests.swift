@@ -1835,12 +1835,16 @@ final class ViewScopeTests: XCTestCase {
 }
 
 extension ViewScopeTests {
-    private func bridge(_ swift: String, auto: Bool? = nil, fullGather: Bool = false, runtime: String? = nil) async throws -> (kotlin: String, swift: String, messages: [Message]) {
+    private func bridge(_ swift: String, auto: Bool? = nil, fullGather: Bool = false, runtime: String? = nil, modelSource: String? = nil) async throws -> (kotlin: String, swift: String, messages: [Message]) {
         let source = Source.FilePath(path: try tmpFile(named: "Native.swift", contents: "import SwiftUI\n" + swift).path)
         let info = CodebaseInfo(moduleName: "App")
         info.dependentModules = [try skipUIModule(swift: runtime)]
         let transformers = (auto.map { viewScopeTransformers(enabled: $0) } ?? builtinKotlinTransformers()) + [KotlinBridgeTransformer()]
-        let transpiler = Transpiler(packageName: "app.test", transpileFiles: [], bridgeFiles: [source], autoBridge: .public, isBridgeGatherEnabled: fullGather, codebaseInfo: info, transformers: transformers)
+        var sources = [source]
+        if let modelSource {
+            sources.append(Source.FilePath(path: try tmpFile(named: "Model.swift", contents: modelSource).path))
+        }
+        let transpiler = Transpiler(packageName: "app.test", transpileFiles: [], bridgeFiles: sources, autoBridge: .public, isBridgeGatherEnabled: fullGather, codebaseInfo: info, transformers: transformers)
         var kotlin = ""
         var native = ""
         var messages: [Message] = []
@@ -1881,6 +1885,68 @@ extension ViewScopeTests {
                 XCTAssertTrue(result.swift.contains("Java_bridgedProperty(self, \"_\(name)\")"))
                 XCTAssertFalse(result.swift.contains("a.value.\(name)"))
             }
+        }
+    }
+
+    func testFuseCalendarInputs() async throws {
+        let runtime = skipUISwift + "\nextension View { public func frame(height: CGFloat) -> some View {} }"
+        let result = try await bridge("""
+        struct Layout { let frame: CGRect }
+        struct DateCellState: Equatable { let selected: Bool }
+        @Observable final class CalendarModel { var day = 0 }
+        struct DateCell: View {
+            let state: DateCellState
+            var body: some View { VStack {} }
+        }
+        struct CalendarRow: View {
+            let model: CalendarModel
+            let row: Int
+            var body: some View {
+                let day = model.day
+                let height = 42
+                HStack(spacing: 0) {
+                    ForEach(0..<7, id: \\.self) { i in
+                        DateCell(state: DateCellState(selected: day == i))
+                    }
+                }.frame(height: height)
+            }
+        }
+        """, runtime: runtime)
+        for name in ["DateCell", "CalendarRow"] {
+            XCTAssertTrue(kotlinClass(name, in: result.kotlin).contains("AndroidAutoScope"), name)
+        }
+        XCTAssertTrue(result.swift.contains("a.value.state == b.value.state"))
+        XCTAssertTrue(result.swift.contains("a.value.model === b.value.model && a.value.row == b.value.row"))
+    }
+
+    func testFuseInputInUnbridgedFile() async throws {
+        let child = "struct Child: View { let state: CellState\n var body: some View { VStack {} } }"
+        let model = "struct CellState: Equatable { let selected: Bool }"
+        let result = try await bridge(child, modelSource: model)
+        XCTAssertTrue(result.swift.contains("a.value.state == b.value.state"))
+        let custom = try await bridge(model + "\n" + child, modelSource: "extension CellState { static func ==(a: Self, b: Self) -> Bool { true } }")
+        XCTAssertFalse(custom.swift.contains("scopeInputsEqual"))
+    }
+
+    func testFuseUntrustedEquality() async throws {
+        for declaration in [
+            "protocol Keyed {}\nstruct Model: Keyed, Equatable {}",
+            "#if SKIP\nstruct Model: Equatable {}\n#else\nstruct Model {}\n#endif",
+            "@Observable class Model { @ObservationIgnored var title = 0 }",
+            "struct Model: Equatable {}\nfunc ==(a: Model, b: Model) -> Bool { true }",
+            "class Model: Equatable { static func ==(a: Model, b: Model) -> Bool { true } }",
+            "struct Model: Equatable { static func ==(a: Model, b: Model) -> Bool { true } }",
+            "struct Model: Equatable {}\nextension Model { static func ==(a: Model, b: Model) -> Bool { true } }",
+            "struct Model: Equatable {}\nstruct Other { typealias Model = String }"
+        ] {
+            let result = try await bridge("""
+            \(declaration)
+            struct Child: View {
+                let model: Model
+                var body: some View { VStack {} }
+            }
+            """)
+            XCTAssertFalse(result.swift.contains("scopeInputsEqual"), declaration)
         }
     }
 
@@ -1977,13 +2043,15 @@ extension ViewScopeTests {
 
     func testFuseUnbridgedOverloads() async throws {
         for source in [
+            "struct Inner: View { var padding: () -> Text = { Text() }\nvar body: some View { VStack {} } }\nstruct V: View { var body: some View { Inner().padding() } }",
+            "extension View { var padding: () -> Text { { Text() } } }\nstruct V: View { var body: some View { VStack {}.padding() } }",
             "extension View { func padding(_ s: Size) -> some View { self.tag(1) } }\nstruct V: View { var body: some View { VStack {}.padding(.big) } }",
             "func VStack(_ title: String) -> some View { Text(title) }\nstruct V: View { var body: some View { VStack(\"Hi\") } }",
             "struct V: View { func VStack() -> some View { Text(\"Hi\") }\nvar body: some View { VStack() } }",
             "struct V: View { let VStack: () -> Text\nvar body: some View { VStack() } }"
         ] {
             let result = try await bridge(source)
-            XCTAssertFalse(result.kotlin.contains("AndroidAutoScope"), source)
+            XCTAssertFalse(kotlinClass("V", in: result.kotlin).contains("AndroidAutoScope"), source)
         }
     }
 

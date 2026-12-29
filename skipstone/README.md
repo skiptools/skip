@@ -185,9 +185,15 @@ Put `// SKIP @noviewscope` above a view struct to opt it out individually. Use `
 
 In Skip Lite, if a view defines its own equality, include every input that affects its output or actions.
 
-In Skip Fuse, the Swift view stays in Swift. Skipstone generates a separate comparison for the scope, leaving the Kotlin peer’s equality and hashing unchanged. It compares accessible stored inputs explicitly typed as `String`, `Bool` or standard integer types in one call to Swift. Views with no parent inputs need only a Kotlin type check. Private `@State` and `@Environment` properties synchronized by the bridge do not count as parent inputs.
+In Skip Fuse, the Swift view stays in Swift. Skipstone generates a separate comparison for the scope, leaving the Kotlin peer’s equality and hashing unchanged. It compares accessible, explicitly typed stored inputs in one call to Swift. Views with no parent inputs need only a Kotlin type check. Private `@State` and `@Environment` properties synchronized by the bridge do not count as parent inputs.
 
-A Fuse view with an unsupported input, such as a closure, `@Binding`, model or private stored value, can still get its own scope but runs whenever its parent does. A custom Swift `==` does not override this fallback. Generic Fuse views are excluded.
+- Fuse compares `String`, `Bool` and standard integers by value.
+- It also compares top-level structs and enums by value when they declare `Equatable` or `Hashable` directly, have only recognized standard conformances, and have no known custom `==`. Synthesized equality still relies on the equality of each stored member.
+- Fuse compares `@Observable` classes by identity. Replacing a model runs the body again. Changes to observed properties update the views that read them. Models with `@ObservationIgnored` storage fall back to reevaluation.
+
+For these user-defined types, skipstone needs an unambiguous, module-visible declaration in the same module. Use `// SKIP @noviewscope` if your view depends on untracked changes or displays differences that member equality ignores.
+
+A Fuse view with an unsupported input, such as a closure, `@Binding`, ordinary class or private stored value, can still get its own scope but runs whenever its parent does. A custom Swift `==` does not override this fallback. Generic Fuse views are excluded.
 
 In either mode, Android-only code should read Compose-tracked state so updates do not depend on a parent rerunning the body.
 

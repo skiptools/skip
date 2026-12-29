@@ -1624,7 +1624,7 @@ final class KotlinBridgeToKotlinVisitor {
 
     /// Keep both Java owners alive throughout the native call. JNI holds the receiver and the
     /// extra object argument as local references even after Kotlin has extracted both pointers.
-    private func swiftUIScopeComparison(for declaration: KotlinClassDeclaration, inputs: [String]) -> ([KotlinStatement], [CDeclFunction]) {
+    private func swiftUIScopeComparison(for declaration: KotlinClassDeclaration, inputs: [(name: String, comparison: String)]) -> ([KotlinStatement], [CDeclFunction]) {
         let comparison = KotlinSwiftUITransformer.viewScopeComparisonFunctionName
         let type = declaration.signature
         let check = "override fun \(comparison)(other: Any): Boolean = other is \(type.kotlin)"
@@ -1638,7 +1638,7 @@ final class KotlinBridgeToKotlinVisitor {
         let (cdecl, functionName) = CDeclFunction.declaration(for: external, isCompanion: false, name: name, translator: translator)
         let pointer = TypeSignature.swiftObjectPointer(kotlin: false)
         let signature = TypeSignature.function([.init(label: "lhs", type: pointer), .init(label: "rhs", type: pointer), .init(label: "owner", type: .javaObjectPointer)], .bool, APIFlags(), nil)
-        let conditions = inputs.map { "a.value.\($0) == b.value.\($0)" }
+        let conditions = inputs.map { "a.value.\($0.name) \($0.comparison) b.value.\($0.name)" }
         let body = [
             "guard let a: SwiftValueTypeBox<\(type)> = lhs.pointee(), let b: SwiftValueTypeBox<\(type)> = rhs.pointee() else { return false }",
             "return SkipBridge.assumeMainActorUnchecked {",
@@ -1665,7 +1665,7 @@ final class KotlinBridgeToKotlinVisitor {
            scope.shouldScope(classDeclaration, source: syntaxTree.source) {
             isScoped = true
             classDeclaration.inherits.append(.named("skip.ui." + KotlinSwiftUITransformer.viewScopeProtocolName, []))
-            if let inputs = native.inputs(synced: Set(stateVariables.map { $0.0 }), shadowed: scope.info.nativeTypeNames) {
+            if let inputs = native.inputs(synced: Set(stateVariables.map { $0.0 }), info: scope.info) {
                 let (methods, functions) = swiftUIScopeComparison(for: classDeclaration, inputs: inputs)
                 statements += methods
                 cdeclFunctions += functions

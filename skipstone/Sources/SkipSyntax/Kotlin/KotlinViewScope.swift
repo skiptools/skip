@@ -216,17 +216,16 @@ struct NativeViewScope {
         }
     }
 
-    func inputs(synced: Set<String>, shadowed: Set<String>) -> [String]? {
+    func inputs(synced: Set<String>, info: ViewScopeInfo) -> [(name: String, comparison: String)]? {
         guard !hasUnknownStorage else {
             return nil
         }
-        var inputs: [String] = []
+        var inputs: [(String, String)] = []
         for field in fields where !synced.contains(field.name) {
-            guard let type = field.type, !shadowed.contains(type),
-                  ["Bool", "Int", "UInt", "Int8", "Int16", "Int32", "Int64", "UInt8", "UInt16", "UInt32", "UInt64", "String"].contains(type) else {
+            guard let type = field.type, let comparison = info.nativeComparison(for: type) else {
                 return nil
             }
-            inputs.append(field.name)
+            inputs.append((field.name, comparison))
         }
         return inputs
     }
@@ -266,12 +265,60 @@ struct ViewScopeInfo {
     private static let knownProtocolNames: Set<String> = ["View", "Equatable", "Hashable", "Identifiable", "Sendable", "Codable", "Encodable", "Decodable", "Comparable", "CustomStringConvertible", "CustomDebugStringConvertible"]
     private var views: [String: ViewInfo] = [:]
     /// Native declarations can shadow a standard scalar type even when absent from the bridge API.
-    private(set) var nativeTypeNames: Set<String> = []
+    private var nativeTypeNames: Set<String> = []
     private(set) var nativeScopes: [String: NativeViewScope] = [:]
     // The normal bridge codebase contains only exported API. A native overload can
     // instead resolve to an unbridged function or a closure-valued property.
     private var nativeValueNames: Set<String> = []
+    private var nativeModifierNames: Set<String> = []
+    private var nativeComparisons: [String: String] = [:]
+    private var ambiguousNativeTypes: Set<String> = []
+
     private(set) var eligibleViewNames: Set<String> = []
+
+    /// Only trust a unique, module-level declaration. An arbitrary == may ignore fields
+    /// the view displays, and identity alone misses mutations of unobserved classes.
+    func nativeComparison(for type: String) -> String? {
+        if !nativeTypeNames.contains(type) {
+            return ["Bool", "Int", "UInt", "Int8", "Int16", "Int32", "Int64", "UInt8", "UInt16", "UInt32", "UInt64", "String"].contains(type) ? "==" : nil
+        }
+        return ambiguousNativeTypes.contains(type) ? nil : nativeComparisons[type]
+    }
+
+    private mutating func gatherNativeComparison(_ declaration: TypeDeclaration, name: String) {
+        if declaration.members.contains(where: { ($0 as? FunctionDeclaration)?.name == "==" }) {
+            // The implementation may be in a separate extension, in either gather order.
+            ambiguousNativeTypes.insert(name)
+        }
+        guard declaration.type != .extensionDeclaration else {
+            return
+        }
+        let shortName = declaration.name
+        guard nativeTypeNames.insert(shortName).inserted, name == shortName, declaration.modifiers.visibility >= .default else {
+            ambiguousNativeTypes.insert(shortName)
+            return
+        }
+        // The native compiler can select a different file-level #if branch.
+        var ancestor = declaration.syntax?.parent
+        while let node = ancestor {
+            if node.is(IfConfigDeclSyntax.self) {
+                ambiguousNativeTypes.insert(name)
+                return
+            }
+            ancestor = node.parent
+        }
+        if let cls = declaration.syntax?.as(ClassDeclSyntax.self),
+           cls.attributes.contains(where: { $0.as(AttributeSyntax.self)?.attributeName.trimmedDescription == "Observable" }),
+           !cls.memberBlock.members.contains(where: { member in
+               member.decl.as(VariableDeclSyntax.self)?.attributes.contains(where: { $0.as(AttributeSyntax.self)?.attributeName.trimmedDescription == "ObservationIgnored" }) == true
+           }) {
+            nativeComparisons[name] = "==="
+        } else if (declaration.type == .structDeclaration || declaration.type == .enumDeclaration),
+                  declaration.inherits.allSatisfy({ Self.knownProtocolNames.contains(Self.standardName($0.name)) && Self.standardName($0.name) != "View" }),
+                  declaration.inherits.contains(where: { ["Equatable", "Hashable"].contains(Self.standardName($0.name)) }) {
+            nativeComparisons[name] = "=="
+        }
+    }
 
     /// Record the views declared in the given syntax tree.
     mutating func gather(from syntaxTree: SyntaxTree) {
@@ -310,20 +357,27 @@ struct ViewScopeInfo {
         return identifierRegex.matches(in: code, range: NSRange(code.startIndex..., in: code)).compactMap { Range($0.range, in: code).map { String(code[$0]) } }
     }
 
-    private mutating func gather(from statements: [Statement], enclosingName: String?, filePath: String, isNative: Bool) {
+    private mutating func gather(from statements: [Statement], enclosingName: String?, filePath: String, isNative: Bool, mayDeclareModifier: Bool = false) {
         for statement in statements {
             guard let typeDeclaration = statement as? TypeDeclaration else {
                 if isNative, let alias = statement as? TypealiasDeclaration {
                     nativeTypeNames.insert(alias.name)
+                    ambiguousNativeTypes.insert(alias.name)
                 } else if isNative, let function = statement as? FunctionDeclaration {
                     nativeValueNames.insert(function.name)
+                    nativeModifierNames.insert(function.name)
+                    if function.name == "==" && enclosingName == nil {
+                        ambiguousNativeTypes.formUnion(function.parameters.map { $0.declaredType.name })
+                    }
                 } else if isNative, let variable = statement as? VariableDeclaration {
                     nativeValueNames.formUnion(variable.names.compactMap { $0 })
+                    // A closure property on a View extension can be called like a modifier.
+                    // A property of an unrelated struct cannot shadow HStack.frame(...).
+                    if mayDeclareModifier || variable.declaredType.isFunction || variable.declaredType == .none {
+                        nativeModifierNames.formUnion(variable.names.compactMap { $0 })
+                    }
                 }
                 continue
-            }
-            if isNative && typeDeclaration.type != .extensionDeclaration {
-                nativeTypeNames.insert(typeDeclaration.name)
             }
             let name: String
             if let extensionDeclaration = typeDeclaration as? ExtensionDeclaration {
@@ -334,10 +388,14 @@ struct ViewScopeInfo {
             } else {
                 name = typeDeclaration.name
             }
+            if isNative {
+                gatherNativeComparison(typeDeclaration, name: name)
+            }
             // Native Swift can select a different compilation branch from the transpiler.
             // Don't infer an opaque body from only the branch that skipstone decoded.
             if isNative, typeDeclaration.syntax?.tokens(viewMode: .sourceAccurate).contains(where: { $0.tokenKind == .poundIf }) == true {
                 views[name, default: ViewInfo()].isAmbiguous = true
+                ambiguousNativeTypes.insert(name)
             }
             if typeDeclaration.type == .structDeclaration {
                 var info = views[name] ?? ViewInfo()
@@ -384,7 +442,7 @@ struct ViewScopeInfo {
                     views[name, default: ViewInfo()].hasCustomEvaluation = true
                 }
             }
-            gather(from: typeDeclaration.members, enclosingName: name, filePath: filePath, isNative: isNative)
+            gather(from: typeDeclaration.members, enclosingName: name, filePath: filePath, isNative: isNative, mayDeclareModifier: typeDeclaration.type == .extensionDeclaration || typeDeclaration.type == .protocolDeclaration)
         }
     }
 
@@ -532,7 +590,7 @@ struct ViewScopeInfo {
             return !items.isEmpty && items.allSatisfy { $0.moduleName == Self.skipUIModuleName }
         }
         func isSkipUIModifier(_ name: String) -> Bool {
-            guard !nativeValueNames.contains(name) else {
+            guard !nativeModifierNames.contains(name) else {
                 return false
             }
             guard let codebaseInfo else {
