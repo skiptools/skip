@@ -5,6 +5,7 @@ public final class KotlinSyntaxTree {
     let autoBridge: AutoBridge
     let root: KotlinCodeBlock
     var dependencies: KotlinDependencies
+    var bridgeViewScope: ViewScopeContext?
 
     init(source: Source, isBridgeFile: Bool = false, autoBridge: AutoBridge = .default, root: KotlinCodeBlock, dependencies: KotlinDependencies = KotlinDependencies()) {
         self.source = source

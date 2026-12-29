@@ -7,8 +7,9 @@ public final class SyntaxTree: PrettyPrintable {
     let preprocessorSymbols: Set<String>
     let root: CodeBlock = CodeBlock(statements: [])
 
-    /// - Note: `unavailableAPI` is not used when `codebaseInfo` is available
-    public init(source: Source, isBridgeFile: Bool = false, autoBridge: AutoBridge = .default, decodeLevel: DecodeLevel = .full, preprocessorSymbols: Set<String> = [], codebaseInfo: CodebaseInfo? = nil, unavailableAPI: UnavailableAPI? = nil) {
+    /// Decode declarations and bodies without resolving names or inferring types. Native scope
+    /// analysis only needs syntax and may encounter Swift that isn't supported by the transpiler.
+    init(parsing source: Source, isBridgeFile: Bool, autoBridge: AutoBridge, decodeLevel: DecodeLevel, preprocessorSymbols: Set<String>) {
         self.source = source
         self.isBridgeFile = isBridgeFile
         self.autoBridge = autoBridge
@@ -17,6 +18,11 @@ public final class SyntaxTree: PrettyPrintable {
         var parser = Parser(source.content, experimentalFeatures: [])
         let syntax = SourceFileSyntax.parse(from: &parser)
         self.root.statements = StatementDecoder.decode(syntaxListContainer: syntax, context: DecodeContext(), in: self)
+    }
+
+    /// - Note: `unavailableAPI` is not used when `codebaseInfo` is available
+    public convenience init(source: Source, isBridgeFile: Bool = false, autoBridge: AutoBridge = .default, decodeLevel: DecodeLevel = .full, preprocessorSymbols: Set<String> = [], codebaseInfo: CodebaseInfo? = nil, unavailableAPI: UnavailableAPI? = nil) {
+        self.init(parsing: source, isBridgeFile: isBridgeFile, autoBridge: autoBridge, decodeLevel: decodeLevel, preprocessorSymbols: preprocessorSymbols)
 
         let importedModuleNames = root.statements.importedModulePaths.compactMap(\.moduleName)
         let codebaseContext = codebaseInfo?.context(importedModuleNames: importedModuleNames, sourceFile: source.file)

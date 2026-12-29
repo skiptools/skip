@@ -35,6 +35,7 @@ public struct Transpiler {
         codebaseInfo.kotlin = KotlinCodebaseInfo(packageName: packageName)
         var sources: [Source] = []
         var bridgeSources: [Source] = []
+        let scopeTransformer = transformers.compactMap { $0 as? KotlinSwiftUITransformer }.first
         try await withThrowingTaskGroup(of: (syntaxTree: SyntaxTree, gatherOnly: Bool)?.self) { group in
             for transpileFile in transpileFiles {
                 group.addTask {
@@ -61,7 +62,12 @@ public struct Transpiler {
                     }
                     let bridgeDecodeLevel: DecodeLevel = isBridgeGatherEnabled ? .full : shouldBridge ? .api : .none
                     if bridgeDecodeLevel == .none {
-                        return nil
+                        // A Foundation-only file can declare a view input or its equality
+                        // implementation. Keep these declarations out of the bridge API.
+                        guard scopeTransformer != nil, bridgeSource.content.contains("Equatable") || bridgeSource.content.contains("Hashable") || bridgeSource.content.contains("==") else {
+                            return nil
+                        }
+                        return (SyntaxTree(parsing: bridgeSource, isBridgeFile: true, autoBridge: autoBridge, decodeLevel: .full, preprocessorSymbols: preprocessorSymbols), true)
                     } else {
                         let syntaxTree = SyntaxTree(source: bridgeSource, isBridgeFile: true, autoBridge: autoBridge, decodeLevel: bridgeDecodeLevel, preprocessorSymbols: preprocessorSymbols)
                         return (syntaxTree, !shouldBridge)
@@ -70,6 +76,10 @@ public struct Transpiler {
             }
             for try await result in group {
                 guard let result else {
+                    continue
+                }
+                if result.gatherOnly && result.syntaxTree.isBridgeFile && !isBridgeGatherEnabled {
+                    scopeTransformer?.gather(from: result.syntaxTree)
                     continue
                 }
                 // Allow transformers to gather first so that they can add information to trees

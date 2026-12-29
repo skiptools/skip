@@ -31,8 +31,14 @@ public final class KotlinSwiftUITransformer: KotlinTransformer {
     }
 
     public func gather(from syntaxTree: SyntaxTree) {
-        // Gather even when auto scoping is off, for views marked // SKIP @viewscope
-        viewScopeInfo.gather(from: syntaxTree)
+        // The API-only bridge pass omits native bodies. Decode them for shape analysis only,
+        // keeping unbridged declarations and diagnostics out of the generated API.
+        if syntaxTree.isBridgeFile, syntaxTree.decodeLevel != .full,
+           isAutoViewScopeEnabled != false || syntaxTree.source.content.contains("@viewscope") {
+            viewScopeInfo.gather(from: SyntaxTree(parsing: syntaxTree.source, isBridgeFile: true, autoBridge: syntaxTree.autoBridge, decodeLevel: .full, preprocessorSymbols: syntaxTree.preprocessorSymbols))
+        } else {
+            viewScopeInfo.gather(from: syntaxTree)
+        }
     }
 
     /// Record the declarations in a hand-written Kotlin source file in the module, which could shadow SkipUI's views.
@@ -85,6 +91,9 @@ public final class KotlinSwiftUITransformer: KotlinTransformer {
             let kotlinImportedNames = Set(syntaxTree.root.statements.compactMap { ($0 as? KotlinImportDeclaration)?.isKotlinImport == true ? ($0 as! KotlinImportDeclaration).modulePath.last : nil })
             let hasTopLevelRawKotlin = syntaxTree.root.statements.contains { $0.extras?.hasRawKotlin == true }
             let viewScope = ViewScopeContext(isAutoEnabled: isAutoViewScopeEnabled ?? isViewScopeAvailable, isAvailable: isViewScopeAvailable, shouldWarnUnavailable: shouldWarnViewScopeUnavailable, kotlinImportedNames: kotlinImportedNames, hasTopLevelRawKotlin: hasTopLevelRawKotlin, info: viewScopeInfo)
+            if syntaxTree.isBridgeFile {
+                syntaxTree.bridgeViewScope = viewScope
+            }
             let visitor = TranslateVisitor(translator: translator, viewScope: viewScope)
             syntaxTree.root.visit(ifSkipBlockContent: syntaxTree.isBridgeFile, perform: visitor.visit)
             // Add Compose imports to the generated Kotlin for any transpiled SwiftUI, or for bridged files that define
@@ -172,7 +181,7 @@ private func isSwiftUIType(named: String, declaration: KotlinClassDeclaration? =
 }
 
 /// What a visitor needs to know to scope views.
-private struct ViewScopeContext {
+struct ViewScopeContext {
     let isAutoEnabled: Bool
     let isAvailable: Bool
     let shouldWarnUnavailable: () -> Bool
@@ -180,6 +189,18 @@ private struct ViewScopeContext {
     let kotlinImportedNames: Set<String>
     let hasTopLevelRawKotlin: Bool
     let info: ViewScopeInfo
+
+    func shouldScope(_ classDeclaration: KotlinClassDeclaration, source: Source) -> Bool {
+        let name = classDeclaration.signature.name
+        // Only views with a `some View` body, not e.g. ToolbarContent
+        guard info.eligibleViewNames.contains(name), isAutoEnabled || info.hasViewScopeDirective(name) else {
+            return false
+        }
+        if !isAvailable && shouldWarnUnavailable() {
+            classDeclaration.messages.append(.kotlinSwiftUIViewScopeUnavailable(classDeclaration, source: source))
+        }
+        return isAvailable
+    }
 }
 
 private final class TranslateVisitor {
@@ -479,22 +500,11 @@ private final class TranslateVisitor {
     }
 
     private func viewScopeGeneration(for classDeclaration: KotlinClassDeclaration) -> ViewScopeGeneration {
-        // We don't scope bridged native views
+        // KotlinBridgeToKotlinVisitor handles native views
         guard classDeclaration.declarationType == .structDeclaration, !translator.syntaxTree.isBridgeFile else {
             return ViewScopeGeneration()
         }
-        let name = classDeclaration.signature.name
-        // Only views with a `some View` body, not e.g. ToolbarContent
-        guard viewScope.info.viewNames.contains(name), !viewScope.info.isOptedOut(name) else {
-            return ViewScopeGeneration()
-        }
-        guard viewScope.isAutoEnabled || classDeclaration.attributes.contains(directive: KotlinDirective.viewscope) else {
-            return ViewScopeGeneration()
-        }
-        guard viewScope.isAvailable else {
-            if viewScope.info.eligibleViewNames.contains(name) && viewScope.shouldWarnUnavailable() {
-                classDeclaration.messages.append(.kotlinSwiftUIViewScopeUnavailable(classDeclaration, source: translator.syntaxTree.source))
-            }
+        guard viewScope.shouldScope(classDeclaration, source: translator.syntaxTree.source) else {
             return ViewScopeGeneration()
         }
         guard let codebaseInfo = translator.codebaseInfo else {
@@ -507,9 +517,6 @@ private final class TranslateVisitor {
         let hasKotlinEquals = classDeclaration.members.contains { ($0 as? KotlinFunctionDeclaration).map { $0.name == "equals" || $0.name == "hashCode" } == true }
 
         var generation = ViewScopeGeneration()
-        guard viewScope.info.eligibleViewNames.contains(name) else {
-            return generation
-        }
         generation.isScoped = true
         if hasEquals || isEquatable || hasKotlinEquals {
             generation.comparison = .equality
