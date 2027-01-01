@@ -5008,6 +5008,54 @@ final class BridgeToSwiftTests: XCTestCase {
         """, transformers: transformers)
     }
 
+    func testProtocolExtensionsInSeparateFilesBridgeInInputOrder() async throws {
+        // Files are parsed concurrently. Give earlier files more to parse so that they tend to finish last, and check
+        // that the combined extension still lists their members, and numbers their method IDs, in input order
+        let directoryName = "protocolextensionorder-\(UUID().uuidString)"
+        let protocolFile = try tmpFile(named: "P.swift", tmpDirectoryName: directoryName, contents: """
+        #if !SKIP_BRIDGE
+        public protocol P {
+            func a()
+        }
+        #endif
+        """)
+        var srcFiles = [Source.FilePath(path: protocolFile.path)]
+        let extensionCount = 12
+        for i in 0..<extensionCount {
+            let padding = (0..<((extensionCount - i) * 10)).map { "    func p\($0)() -> Int { return \($0) * 2 }" }.joined(separator: "\n")
+            let extensionFile = try tmpFile(named: "P\(i).swift", tmpDirectoryName: directoryName, contents: """
+            #if !SKIP_BRIDGE
+            extension P {
+                public func f\(i)() {
+                }
+            }
+            struct Padding\(i) {
+            \(padding)
+            }
+            #endif
+            """)
+            srcFiles.append(Source.FilePath(path: extensionFile.path))
+        }
+
+        let expectedMethodIDs = (0..<extensionCount).map { "Java_f\($0)_\($0)_methodID" }
+        for _ in 0..<3 {
+            let transpiler = Transpiler(transpileFiles: srcFiles, autoBridge: .public, codebaseInfo: CodebaseInfo(), transformers: transformers)
+            var bridge: String?
+            try await transpiler.transpile { transpilation in
+                if transpilation.output.file.name == "P_Bridge.swift" {
+                    bridge = transpilation.output.content
+                }
+            }
+            let methodIDs = (bridge ?? "").split(separator: "\n").compactMap { line -> String? in
+                guard line.contains("private static var Java_f"), let range = line.range(of: "Java_f[0-9]+_[0-9]+_methodID", options: .regularExpression) else {
+                    return nil
+                }
+                return String(line[range])
+            }
+            XCTAssertEqual(methodIDs, expectedMethodIDs)
+        }
+    }
+
     func testEnum() async throws {
         try await check(swift: """
         #if !SKIP_BRIDGE
