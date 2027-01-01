@@ -155,7 +155,7 @@ See the full module documentation at [skip.dev/docs/modules](https://skip.dev/do
 
 ## Architecture
 
-The [skip](https://github.com/skiptools/skip) repository hosts the Skip SwiftPM build plugin, which integrates with Xcode and Swift Package Manager to drive the Android build alongside your normal iOS build. It works together with [skipstone](https://github.com/skiptools/skipstone), the binary that powers both the `skip` CLI and the plugin.
+The [skip](https://github.com/skiptools/skip) repository hosts the Skip SwiftPM build plugin, which integrates with Xcode and Swift Package Manager to drive the Android build alongside your normal iOS build. It works together with [skipstone](skipstone/), the transpiler and build tool that powers both the `skip` CLI and the plugin. The `skipstone/` folder is a separate SwiftPM package that is not built as part of the plugin package: the plugin downloads the pre-built `skip` binary from this repository's [releases](https://github.com/skiptools/skip/releases), and the binary is built from the `skipstone/` sources by the release workflow. See the [skipstone README](skipstone/README.md) for details on building the tool from source, and [Releasing Skip](skipstone/README.md#releasing-skip) for how maintainers make a new release.
 
 For more on how Skip projects are structured, see:
 
@@ -182,8 +182,3 @@ For more on how Skip projects are structured, see:
 - **Slack:** [skip.dev/slack](https://skip.dev/slack/) - Real-time chat with the Skip team and community
 - **Issues:** [github.com/skiptools/skip/issues](https://github.com/skiptools/skip/issues) - Bug reports and feature requests
 - **Mastodon:** [@skiptools@mas.to](https://mas.to/@skiptools)
-
-## License
-
-This software is licensed under the 
-[Mozilla Public License 2.0](https://www.mozilla.org/MPL/).

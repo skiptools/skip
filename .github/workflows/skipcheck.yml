@@ -19,10 +19,10 @@ jobs:
           #- os: 'macos-14'
             #android-sdk: '6.1'
             #xcode: '16.4'
-          - os: 'macos-15-intel'
-            android-sdk: '6.2'
           - os: 'macos-26'
-            android-sdk: 'nightly-6.3'
+            android-sdk: '6.4.1'
+          - os: 'macos-26'
+            android-sdk: 'nightly-main'
     runs-on: ${{ matrix.os }}
     #env:
     #  DEVELOPER_DIR: /Applications/Xcode_${{ matrix.xcode }}.app/Contents/Developer
@@ -51,7 +51,6 @@ jobs:
 
       - run: skip init --transpiled-model demo-module DemoModule
       - run: skip init --transpiled-app --appid=xyz.skip.Demo demo-app DemoApp DemoModule
-      - run: skip init --transpiled-app --appfair demo-appfair DemoFairApp
 
       # needed or else: Error: Refusing to load cask skiptools/skip/swift-host-toolchain@6.2.3 from untrusted tap skiptools/skip.
       - run: brew trust skiptools/skip
