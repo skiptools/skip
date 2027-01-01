@@ -35,14 +35,18 @@ public struct Transpiler {
         codebaseInfo.kotlin = KotlinCodebaseInfo(packageName: packageName)
         var sources: [Source] = []
         var bridgeSources: [Source] = []
-        try await withThrowingTaskGroup(of: (syntaxTree: SyntaxTree, gatherOnly: Bool)?.self) { group in
-            for transpileFile in transpileFiles {
+        // Parse concurrently but gather in input order: gather order determines e.g. the member order of a bridged
+        // protocol's combined extension and its `_N_methodID` uniquifiers, so gathering in completion order would
+        // make the output differ from run to run and defeat incremental builds
+        try await withThrowingTaskGroup(of: (index: Int, tree: (syntaxTree: SyntaxTree, gatherOnly: Bool)?).self) { group in
+            for (index, transpileFile) in transpileFiles.enumerated() {
                 group.addTask {
                     let syntaxTree = try SyntaxTree(source: Source(file: transpileFile), autoBridge: autoBridge, preprocessorSymbols: preprocessorSymbols)
-                    return (syntaxTree, syntaxTree.isSymbolFile)
+                    return (index, (syntaxTree, syntaxTree.isSymbolFile))
                 }
             }
-            for bridgeFile in bridgeFiles {
+            for (bridgeIndex, bridgeFile) in bridgeFiles.enumerated() {
+                let index = transpileFiles.count + bridgeIndex
                 group.addTask {
                     let bridgeSource = try Source(file: bridgeFile)
                     // We may be able to skip parsing most bridge files if they don't contain bridgable code. Note that
@@ -61,14 +65,18 @@ public struct Transpiler {
                     }
                     let bridgeDecodeLevel: DecodeLevel = isBridgeGatherEnabled ? .full : shouldBridge ? .api : .none
                     if bridgeDecodeLevel == .none {
-                        return nil
+                        return (index, nil)
                     } else {
                         let syntaxTree = SyntaxTree(source: bridgeSource, isBridgeFile: true, autoBridge: autoBridge, decodeLevel: bridgeDecodeLevel, preprocessorSymbols: preprocessorSymbols)
-                        return (syntaxTree, !shouldBridge)
+                        return (index, (syntaxTree, !shouldBridge))
                     }
                 }
             }
-            for try await result in group {
+            var trees: [(syntaxTree: SyntaxTree, gatherOnly: Bool)?] = Array(repeating: nil, count: transpileFiles.count + bridgeFiles.count)
+            for try await (index, tree) in group {
+                trees[index] = tree
+            }
+            for result in trees {
                 guard let result else {
                     continue
                 }
