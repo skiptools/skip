@@ -383,6 +383,10 @@ extension Message {
         return Message(kind: .warning, message: "Skip is unable to match this API call to determine whether it results in a View. Consider adding additional type information", sourceDerived: sourceDerived, source: source)
     }
 
+    static func kotlinSwiftUIViewScopeUnavailable(_ sourceDerived: SourceDerived, source: Source) -> Message {
+        return Message(kind: .warning, message: "This version of SkipUI does not support view scopes, so views in this module will not be evaluated in their own view scopes. Update SkipUI to use view scopes", sourceDerived: sourceDerived, source: source)
+    }
+
     // Idea: duplicate body that we're falling through to (and the following if that too does a fallthrough, etc)
     static func kotlinSwitchFallthrough(_ sourceDerived: SourceDerived, source: Source) -> Message {
         return Message(kind: .error, message: "Kotlin does not support fallthrough. Consider restructuring your switch statement", sourceDerived: sourceDerived, source: source)

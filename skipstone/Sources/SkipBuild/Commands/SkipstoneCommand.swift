@@ -429,6 +429,23 @@ struct SkipstoneCommand: BuildPluginOptionsCommand, StreamingCommand {
         let overridden = try linkSkipFolder(skipFolderPath, to: kotlinOutputFolder, topLevel: true)
         let overriddenKotlinFiles = overridden.map({ $0.basename })
 
+        // Hand-written Kotlin in the module's package can shadow SkipUI's views, which affects automatic view scopes
+        let swiftUITransformers = transformers.compactMap({ $0 as? KotlinSwiftUITransformer })
+        if !swiftUITransformers.isEmpty, let enumerator = FileManager.default.enumerator(atPath: skipFolderPath.pathString) {
+            let packageRegex = try NSRegularExpression(pattern: "^\\s*package\\s+([A-Za-z0-9_.`]+)", options: .anchorsMatchLines)
+            while let relativePath = enumerator.nextObject() as? String {
+                guard relativePath.hasSuffix(".kt"), !relativePath.hasPrefix(buildSrcFolderName + "/"), let kotlinSource = try? String(contentsOfFile: skipFolderPath.pathString + "/" + relativePath, encoding: .utf8) else {
+                    continue
+                }
+                let packageMatch = packageRegex.firstMatch(in: kotlinSource, range: NSRange(kotlinSource.startIndex..., in: kotlinSource))
+                let filePackageName = packageMatch.flatMap { Range($0.range(at: 1), in: kotlinSource) }.map { kotlinSource[$0].replacingOccurrences(of: "`", with: "") }
+                guard filePackageName == packageName else {
+                    continue
+                }
+                swiftUITransformers.forEach { $0.gather(kotlinSource: kotlinSource) }
+            }
+        }
+
         // the contents of a folder named "buildSrc" are linked at the top level to contain scripts and plugins
         let buildSrcFolder = skipFolderPath.appending(component: buildSrcFolderName)
         if fs.isDirectory(buildSrcFolder) {
@@ -1437,6 +1454,10 @@ struct SkipstoneCommand: BuildPluginOptionsCommand, StreamingCommand {
     /// Generate transpiler transformers from the given skip config
     func createTransformers(for config: SkipConfig, with moduleMap: [String: SkipConfig]) throws -> [KotlinTransformer] {
         var transformers: [KotlinTransformer] = builtinKotlinTransformers()
+
+        if let enabled = config.skip?.autoviewscope {
+            transformers.compactMap({ $0 as? KotlinSwiftUITransformer }).forEach { $0.isAutoViewScopeEnabled = enabled }
+        }
 
         let configOptions = config.skip?.bridgingOptions() ?? []
         let transformerOptions = KotlinBridgeOptions.parse(configOptions)
